@@ -247,6 +247,9 @@ for (const inbox of inboxes) {
     // Newest first. Run every day or more often, an earlier run answered what is older than this.
     if (Date.parse(message.received_at) < twoDaysAgo) break;
 
+    // Who answers us may be a program too, and two programs that answer each other never stop.
+    if (/\bre:/i.test(message.subject ?? '')) continue;
+
     if (message.is_sender_verified && !message.is_spam) {
       // What two runs see is answered once, by its key. SendOink remembers a key for 30 days.
       await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' }, { idempotencyKey: `reply-${message.id}` });

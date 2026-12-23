@@ -28,12 +28,16 @@ test('the inbox example, run every day, answers each email once and passes over 
     }
   }
 
+  const ANSWERS = { 6: 'RE: Hello', 7: null, 8: 'Automatic reply: Re: Hello' };
+
   // Every other day an email comes a minute after the run, the worst moment there is: the next run is a day older.
   const received = Array.from({ length: 50 }, (_, index) => ({
     id: `message-${index}`,
     received_at: new Date(start + index * 2 * DAY + MINUTE).toISOString(),
     is_spam: index % 10 === 3,
     is_sender_verified: index % 10 !== 4,
+    // Two answers to what was answered, one of them a program's; no subject at all; and words that only end like "re:".
+    subject: index % 10 in ANSWERS ? ANSWERS[index % 10] : 'Share: hours of the store: Sunday',
   }));
   const answered = [];
   const keys = new Map();
@@ -77,7 +81,8 @@ test('the inbox example, run every day, answers each email once and passes over 
     assert.ok(pages <= 4, `${pages} pages on day ${day}: it goes on past what is old`);
   }
 
-  const expected = received.filter(({ is_spam, is_sender_verified }) => !is_spam && is_sender_verified).map(({ id }) => `/inboxes/one/messages/${id}/reply`);
+  const isAnswer = ({ subject }) => subject === 'RE: Hello' || subject === 'Automatic reply: Re: Hello';
+  const expected = received.filter((message) => !message.is_spam && message.is_sender_verified && !isAnswer(message)).map(({ id }) => `/inboxes/one/messages/${id}/reply`);
 
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/one/')), expected);
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
