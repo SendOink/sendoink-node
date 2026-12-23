@@ -1,0 +1,323 @@
+import { json } from './encoding.js';
+import { misconfigured, refused, SendOinkError } from './errors.js';
+import { VERSION } from './version.js';
+
+/**
+ * What any call takes besides its own arguments.
+ */
+export interface RequestOptions {
+  /** Ends the call, its retries too. It then rejects with the signal's reason. */
+  signal?: AbortSignal;
+  /** The milliseconds each try may take, its answer included. The client's when left out. */
+  timeout?: number;
+  /** How many times to try again. The client's when left out. */
+  maxRetries?: number;
+}
+
+/**
+ * What a call that sends takes.
+ */
+export interface SendOptions extends RequestOptions {
+  /**
+   * 1 to 256 visible ASCII characters that name this email in your system, such as `order-1042-receipt`: sent twice with
+   * the same key, it goes out once. When left out, the library makes one for the retries of this call alone.
+   */
+  idempotencyKey?: string;
+}
+
+export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface TransportSettings {
+  apiKey: string;
+  baseUrl: string;
+  timeout: number;
+  maxRetries: number;
+  fetch: FetchLike | undefined;
+}
+
+export interface Call {
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  path: string;
+  body?: unknown;
+  /** What the answer has to have in it: an id, a list, any object, or bytes. */
+  answer: 'id' | 'list' | 'object' | 'bytes';
+  /** Whether doing it twice does no more than doing it once. Only then is it tried again when nobody knows if it was done. */
+  repeatable: boolean;
+  /** Whether it sends email, and so carries an Idempotency-Key. */
+  sends?: boolean;
+}
+
+/** The longest wait between two tries. When the API asks for more, the error says how much, and the caller decides. */
+const LONGEST_WAIT = 30;
+
+/** A 429 that waiting some seconds does not end. */
+const LIMITS_OF_THE_PLAN = ['daily_quota_exceeded', 'monthly_quota_exceeded', 'plan_limit_reached'];
+
+const LONGEST_TIMER = 2 ** 31 - 1;
+
+/**
+ * Sends the requests, and tries again those that may be.
+ */
+export class Transport {
+  // Private to the language, not only to TypeScript: no inspect, JSON or log shows it.
+  readonly #apiKey: string;
+  readonly #baseUrl: string;
+  readonly #timeout: number;
+  readonly #maxRetries: number;
+  readonly #fetch: FetchLike;
+
+  constructor(settings: TransportSettings) {
+    this.#apiKey = settings.apiKey;
+    this.#baseUrl = settings.baseUrl;
+    this.#timeout = settings.timeout;
+    this.#maxRetries = settings.maxRetries;
+    // Looked up at each call and called by itself: some runtimes refuse a fetch that is a method of something else.
+    this.#fetch = settings.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  }
+
+  async request<T>(call: Call, options: SendOptions = {}): Promise<T> {
+    const timeout = timeoutOf(options.timeout) ?? this.#timeout;
+    const maxRetries = maxRetriesOf(options.maxRetries) ?? this.#maxRetries;
+    const idempotencyKey = call.sends ? idempotencyKeyOf(options.idempotencyKey) : undefined;
+    const url = this.#baseUrl + call.path;
+    // Built once: each try sends the same bytes with the same key.
+    const init: RequestInit = { method: call.method, headers: this.#headers(call, idempotencyKey), redirect: 'manual' };
+
+    if (call.body !== undefined) {
+      init.body = json(call.body);
+    }
+
+    for (let tries = 1; ; tries++) {
+      try {
+        return (await this.#try(call, url, init, timeout, options.signal, idempotencyKey)) as T;
+      } catch (error) {
+        const wait = error instanceof SendOinkError && tries <= maxRetries ? waitBefore(error, call, tries) : undefined;
+
+        if (wait === undefined) {
+          throw error;
+        }
+
+        await sleep(wait, options.signal);
+      }
+    }
+  }
+
+  #headers(call: Call, idempotencyKey: string | undefined): Record<string, string> {
+    return {
+      Authorization: `Bearer ${this.#apiKey}`,
+      Accept: call.answer === 'bytes' ? '*/*' : 'application/json',
+      'User-Agent': `sendoink-node/${VERSION}`,
+      ...(call.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(idempotencyKey === undefined ? {} : { 'Idempotency-Key': idempotencyKey }),
+    };
+  }
+
+  async #try(call: Call, url: string, init: RequestInit, timeout: number, signal: AbortSignal | undefined, idempotencyKey: string | undefined): Promise<unknown> {
+    signal?.throwIfAborted();
+
+    const send = this.#fetch;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
+
+    // Raced, and not only given the signal: a fetch of the caller's may not listen to it.
+    const cutShort = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new SendOinkError('timeout', `The API gave no whole answer in ${timeout} milliseconds.`, { idempotencyKey }));
+        controller.abort();
+      }, timeout);
+      abort = () => {
+        reject(signal?.reason);
+        controller.abort();
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+
+    try {
+      return await Promise.race([cutShort, this.#exchange(send, call, url, { ...init, signal: controller.signal }, idempotencyKey)]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort!);
+    }
+  }
+
+  async #exchange(send: FetchLike, call: Call, url: string, init: RequestInit, idempotencyKey: string | undefined): Promise<unknown> {
+    let response: Response;
+    let bytes: Uint8Array;
+
+    try {
+      response = await send(url, init);
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      throw new SendOinkError('connection_failed', `The API could not be reached, or stopped answering: ${this.#redact(reasonOf(error)).slice(0, 200)}.`, { idempotencyKey });
+    }
+
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      throw new SendOinkError('unexpected_redirect', 'The API answered with a redirect, which is not followed: your key would go to another address. Check baseUrl.', {
+        status: response.status || undefined,
+        idempotencyKey,
+      });
+    }
+
+    if (!response.ok) {
+      throw this.#errorOf(response, bytes, idempotencyKey);
+    }
+
+    if (call.answer === 'bytes') {
+      return bytes;
+    }
+
+    const answer = parse(bytes);
+
+    if (!isObject(answer) || (call.answer === 'id' && typeof answer.id !== 'string') || (call.answer === 'list' && !Array.isArray(answer.data))) {
+      throw new SendOinkError('invalid_response', `The answer (status ${response.status}) is not one of the API's. Check baseUrl, and any proxy on the way.`, {
+        status: response.status,
+        idempotencyKey,
+      });
+    }
+
+    return answer;
+  }
+
+  /**
+   * What the API says of an error, or only its status when something else on the way answered.
+   */
+  #errorOf(response: Response, bytes: Uint8Array, idempotencyKey: string | undefined): SendOinkError {
+    const answer = parse(bytes);
+    const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
+    const code = typeof error.code === 'string' && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : 'http_error';
+    const message = typeof error.message === 'string' && error.message !== '' ? error.message : `The API answered with status ${response.status}, and no reason.`;
+
+    return new SendOinkError(code, this.#redact(message), {
+      status: response.status,
+      fields: this.#fieldsOf(error.fields),
+      retryAfter: retryAfterOf(response.headers.get('retry-after')),
+      idempotencyKey,
+    });
+  }
+
+  #fieldsOf(fields: unknown): Record<string, string[]> | undefined {
+    if (!isObject(fields)) {
+      return undefined;
+    }
+
+    // fromEntries makes own properties of any name, "__proto__" too.
+    return Object.fromEntries(
+      Object.entries(fields)
+        .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
+        .map(([field, problems]) => [this.#redact(field), problems.map((problem) => this.#redact(String(problem)))]),
+    );
+  }
+
+  /**
+   * A text from outside, without the key: a proxy, or a fetch of the caller's, may repeat the headers it was given.
+   */
+  #redact(text: string): string {
+    return text.replaceAll(this.#apiKey, '[redacted]');
+  }
+}
+
+/**
+ * The milliseconds to wait before trying again; undefined for what is not to be tried again.
+ */
+function waitBefore(error: SendOinkError, call: Call, tries: number): number | undefined {
+  const isRetried =
+    error.status === 429
+      ? !LIMITS_OF_THE_PLAN.includes(error.code)
+      : call.repeatable && (error.code === 'connection_failed' || error.code === 'timeout' || (error.status !== undefined && error.status >= 500));
+
+  if (!isRetried || (error.retryAfter ?? 0) > LONGEST_WAIT) {
+    return undefined;
+  }
+
+  // Half a second, then double, never the same twice: clients that failed together do not come back together.
+  const pause = Math.min(8000, 500 * 2 ** (tries - 1)) * (0.5 + Math.random() / 2);
+
+  return error.retryAfter === undefined ? pause : error.retryAfter * 1000 + pause / 2;
+}
+
+function sleep(milliseconds: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, milliseconds);
+
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
+ * The seconds in a Retry-After header: a number, or the time until a date.
+ */
+function retryAfterOf(header: string | null): number | undefined {
+  if (header === null) {
+    return undefined;
+  }
+
+  if (/^\d{1,9}$/.test(header)) {
+    return Number(header);
+  }
+
+  // A date has the name of its month in it. Date.parse alone would read a year in "-5".
+  const seconds = /[a-z]{3}/i.test(header) ? Math.ceil((Date.parse(header) - Date.now()) / 1000) : NaN;
+
+  return Number.isNaN(seconds) ? undefined : Math.max(0, seconds);
+}
+
+export function timeoutOf(timeout: unknown): number | undefined {
+  if (timeout === undefined || (typeof timeout === 'number' && timeout >= 1 && timeout <= LONGEST_TIMER)) {
+    return timeout;
+  }
+
+  throw misconfigured(`timeout is a number of milliseconds, from 1 to ${LONGEST_TIMER}.`);
+}
+
+export function maxRetriesOf(maxRetries: unknown): number | undefined {
+  if (maxRetries === undefined || (Number.isInteger(maxRetries) && (maxRetries as number) >= 0 && (maxRetries as number) <= 10)) {
+    return maxRetries as number | undefined;
+  }
+
+  throw misconfigured('maxRetries is a whole number, from 0 to 10.');
+}
+
+function idempotencyKeyOf(given: unknown): string {
+  if (given === undefined) {
+    return `sendoink-node-${crypto.randomUUID()}`;
+  }
+
+  if (typeof given === 'string' && /^[\x21-\x7e]{1,256}$/.test(given)) {
+    return given;
+  }
+
+  throw refused('idempotencyKey is 1 to 256 visible ASCII characters, with no spaces. Leave it out to have one made for you.');
+}
+
+/**
+ * Why a fetch failed, in a few words. The error itself is not kept: one of the caller's own fetch may hold the request,
+ * and the key with it.
+ */
+function reasonOf(error: unknown): string {
+  const { message, code, cause } = (isObject(error) ? error : {}) as { message?: unknown; code?: unknown; cause?: unknown };
+  const reason = [isObject(cause) ? cause.code : undefined, code, message].find((text) => typeof text === 'string' && text !== '');
+
+  return reason === undefined ? 'no reason given' : (reason as string).replace(/\.$/, '');
+}
+
+function parse(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return undefined;
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
