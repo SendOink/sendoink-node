@@ -98,7 +98,7 @@ function keyOf(apiKey: unknown): string {
 
   // Said here: a header refused by fetch would come back in its error, key and all.
   if (!/^[\x21-\x7e]+$/.test(key)) {
-    throw misconfigured('The API key has a character no key has. Copy it again: it starts with oink_live_.');
+    throw misconfigured('The API key has a character no key has. Copy it again: it starts with oink_.');
   }
 
   return key;
