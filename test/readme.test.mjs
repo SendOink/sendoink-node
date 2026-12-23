@@ -18,23 +18,69 @@ function example(text) {
   return found[0].replace(/^import .*$/gm, '').replace(/^export /gm, '').replace('(request: Request): Promise<Response>', '(request)').replace('SECRET!', 'SECRET');
 }
 
-test('the inbox example run twice answers each email once', async (t) => {
-  const messages = [1, 2, 3, 4].map((number) => ({ id: `message-${number}`, is_spam: number === 3, is_sender_verified: number !== 4 }));
-  const api = await fakeApi(t, (response, { method, url }) => {
-    response.end(JSON.stringify(method === 'POST' ? { id: ID } : { data: url === '/inboxes' ? [{ id: 'inbox' }] : messages, has_more: false }));
+test('the inbox example, run every day, answers each email once and passes over none', async (t) => {
+  const [MINUTE, DAY] = [60_000, 86_400_000];
+  const start = Date.parse('2027-01-01T08:00:00Z');
+  let now = start;
+  class Clock extends Date {
+    static now() {
+      return now;
+    }
+  }
+
+  // Every other day an email comes a minute after the run, the worst moment there is: the next run is a day older.
+  const received = Array.from({ length: 50 }, (_, index) => ({
+    id: `message-${index}`,
+    received_at: new Date(start + index * 2 * DAY + MINUTE).toISOString(),
+    is_spam: index % 10 === 3,
+    is_sender_verified: index % 10 !== 4,
+  }));
+  const answered = [];
+  const keys = new Map();
+  let pages = 0;
+
+  // As the API does it: newest first, two a page, and a key forgotten with its email after 30 days.
+  const api = await fakeApi(t, (response, { method, url, headers }) => {
+    const { pathname, searchParams } = new URL(url, 'http://api');
+
+    if (pathname === '/inboxes') {
+      return response.end(JSON.stringify({ data: [{ id: 'one' }, { id: 'two' }] }));
+    }
+
+    if (method === 'POST') {
+      const key = headers['idempotency-key'];
+
+      if (!(now - keys.get(key) < 30 * DAY)) {
+        keys.set(key, now);
+        answered.push(pathname);
+      }
+
+      return response.end(JSON.stringify({ id: ID }));
+    }
+
+    pages++;
+    // The second inbox gets one email, by when the first has many that are old.
+    const inbox = pathname.startsWith('/inboxes/one/') ? received : [{ ...received[25], id: 'other' }];
+    const here = inbox.filter(({ received_at }) => Date.parse(received_at) <= now).reverse();
+    const from = here.findIndex(({ id }) => id === searchParams.get('after')) + 1;
+    response.end(JSON.stringify({ data: here.slice(from, from + 2), has_more: from + 2 < here.length }));
   });
-  const run = new AsyncFunction('sendoink', example('inboxes.messages.reply('));
 
-  await run(api.client());
-  await run(api.client());
+  const run = new AsyncFunction('sendoink', 'Date', example('inboxes.messages.reply('));
+  const client = api.client();
 
-  const replies = api.requests.filter(({ method }) => method === 'POST').map(({ url, headers }) => [url, headers['idempotency-key']]);
+  for (let day = 0; day < 110; day++) {
+    // Never at the same minute: each run is up to nine minutes further from the last than a day.
+    now = start + day * DAY + ((day * 7) % 10) * MINUTE;
+    pages = 0;
+    await run(client, Clock);
+    assert.ok(pages <= 4, `${pages} pages on day ${day}: it goes on past what is old`);
+  }
 
-  assert.deepEqual(replies.slice(0, 2), [
-    ['/inboxes/inbox/messages/message-1/reply', 'reply-message-1'],
-    ['/inboxes/inbox/messages/message-2/reply', 'reply-message-2'],
-  ]);
-  assert.deepEqual(replies.slice(2), replies.slice(0, 2));
+  const expected = received.filter(({ is_spam, is_sender_verified }) => !is_spam && is_sender_verified).map(({ id }) => `/inboxes/one/messages/${id}/reply`);
+
+  assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/one/')), expected);
+  assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
 });
 
 test('the webhook example tells a forgery from a mistake of its own server', async () => {

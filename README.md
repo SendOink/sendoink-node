@@ -124,7 +124,8 @@ tried again up to twice, after a pause that grows, or the one the API asks for. 
 is a wait of more than 30 seconds or a spent quota.
 
 **Trying again never sends an email twice.** Each send carries an [idempotency key](https://sendoink.com/docs/idempotency),
-the same in all of its tries. Give one of your own when your code may run twice, as in a queue:
+the same in all of its tries. Give one of your own when your code may run twice, as in a queue. It holds for 30 days, as
+long as SendOink keeps the email: after that, the same key sends again.
 
 ```ts
 await sendoink.emails.send(
@@ -133,10 +134,10 @@ await sendoink.emails.send(
 );
 ```
 
-**After any error of a send, sending it again with `error.idempotencyKey` is safe, and it is the only safe way.** The error
-is of the last try alone: a `rate_limit_exceeded` may come after a try whose answer was lost, and that one may have sent the
-email. `error.outcomeUnknown` is `true` then. A `false` is no reason to use another key: Deno, for one, sends a request
-again by itself when a connection it kept is cut, and tells nobody.
+**After any error of a send, sending it again with `error.idempotencyKey` within those days is safe, and it is the only safe
+way.** The error is of the last try alone: a `rate_limit_exceeded` may come after a try whose answer was lost, and that one
+may have sent the email. `error.outcomeUnknown` is `true` then. A `false` is no reason to use another key: Deno, for one,
+sends a request again by itself when a connection it kept is cut, and tells nobody.
 
 ```ts
 import { SendOinkError } from 'sendoink';
@@ -153,8 +154,7 @@ try {
 }
 ```
 
-SendOink remembers a key for as long as it keeps the email, 30 days. The key goes beside the email and not in it, where it
-is refused.
+The key goes beside the email and not in it, where it is refused.
 
 What would do more when done twice, such as making an API key or rotating a secret, is tried again only after a 429, which
 says that this try did nothing. When its `outcomeUnknown` is `true`, look at what is there before you do it again. A delete
@@ -240,11 +240,15 @@ await sendoink.domains.verify(domain.id);
 
 ```ts
 const { data: inboxes } = await sendoink.inboxes.list();
+const twoDaysAgo = Date.now() - 2 * 86_400_000;
 
 for (const inbox of inboxes) {
   for await (const message of sendoink.inboxes.messages.listAll(inbox.id)) {
+    // Newest first. Run every day or more often, an earlier run answered what is older than this.
+    if (Date.parse(message.received_at) < twoDaysAgo) break;
+
     if (message.is_sender_verified && !message.is_spam) {
-      // The same key at each run, so that nobody is answered twice.
+      // What two runs see is answered once, by its key. SendOink remembers a key for 30 days.
       await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' }, { idempotencyKey: `reply-${message.id}` });
     }
   }

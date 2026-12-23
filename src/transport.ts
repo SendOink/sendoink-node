@@ -21,8 +21,9 @@ export interface RequestOptions {
 export interface SendOptions extends RequestOptions {
   /**
    * 1 to 256 visible ASCII characters that name this email in your system, such as `order-1042-receipt`: sent twice with
-   * the same key, it goes out once. When left out, the library makes one for the retries of this call alone. After any
-   * error of a send, sending it again with `error.idempotencyKey` is safe, and it is the only safe way.
+   * the same key within 30 days, it goes out once. SendOink forgets a key with its email, and the same one sends again
+   * after that. When left out, the library makes one for the retries of this call alone. After any error of a send,
+   * sending it again with `error.idempotencyKey` within those days is safe, and it is the only safe way.
    */
   idempotencyKey?: string | undefined;
 }

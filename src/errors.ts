@@ -81,7 +81,7 @@ export class SendOinkError extends Error {
 
   /**
    * The key the email was sent with, given or made by the library. After any error of a send, sending it again with this
-   * key is safe, and it is the only safe way.
+   * key is safe for 30 days, and it is the only safe way.
    */
   readonly idempotencyKey: string | undefined;
 
