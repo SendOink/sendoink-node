@@ -231,6 +231,14 @@ test('bytes of an attachment become base64, whatever they come in', async (t) =>
   assert.ok(attachments[1].content instanceof Buffer, 'what was given stays as it was');
 });
 
+test('a batch with an attachment is for the API to refuse, in its own words', async (t) => {
+  const api = await fakeApi(t, refusal(422, 'validation_error', { fields: { '0.attachments': ['A batch takes no attachments.'] } }));
+  const error = await rejection(api.client().emails.batch([{ ...EMAIL, attachments: [{ filename: 'a', content: new Uint8Array([1, 2, 3]) }] }]));
+
+  assert.deepEqual(error.fields, { '0.attachments': ['A batch takes no attachments.'] });
+  assert.equal(JSON.parse(api.requests[0].body)[0].attachments[0].content, 'AQID');
+});
+
 test('a Buffer of an attachment is never written as a list of numbers on the way', async (t) => {
   const api = await fakeApi(t, { body: { id: ID } });
   const content = Buffer.from('%PDF');
@@ -277,21 +285,93 @@ test('bytes become the same base64 with a Buffer and without one', (t) => {
   }
 });
 
-test('what JSON would change in silence is refused before anything is sent', async (t) => {
+test('what JSON would change or lose in silence is refused before anything is sent, and named', async (t) => {
   const api = await fakeApi(t, { body: { id: ID } });
-  const { emails } = api.client();
+  const { emails, templates, webhooks } = api.client();
   const circular = { ...EMAIL };
   circular.headers = circular;
+  const entries = [['X-Entity-Ref-ID', 'order-1042']];
+  class Greeting {
+    #name = 'Leo';
+    get name() {
+      return this.#name;
+    }
+  }
+  const form = new FormData();
+  form.set('a', 'b');
 
-  // null would have the email go out at once.
-  assert.match((await rejection(emails.send({ ...EMAIL, scheduled_at: new Date('nonsense') }))).message, /scheduled_at is an invalid date/);
-  assert.match((await rejection(emails.send({ ...EMAIL, template: { id: ID, variables: { TOTAL: NaN } } }))).message, /TOTAL is NaN/);
-  assert.match((await rejection(emails.send({ ...EMAIL, html: Buffer.from('<p>') }))).message, /html is bytes/);
-  assert.match((await rejection(emails.send({ ...EMAIL, tags: 10n }))).message, /cannot be written as JSON/);
-  assert.equal((await rejection(emails.send(circular))).code, 'invalid_request');
-  assert.equal((await rejection(emails.batch([EMAIL, { ...EMAIL, scheduled_at: new Date(NaN) }]))).code, 'invalid_request');
+  for (const [fields, message] of [
+    // null would have the email go out at once.
+    [{ scheduled_at: new Date('nonsense') }, /^scheduled_at is an invalid date/],
+    [{ scheduled_at: { toJSON: () => null } }, /^scheduled_at is an invalid date/],
+    [{ scheduled_at: { toJSON() {} } }, /^scheduled_at is an invalid date/],
+    [{ headers: { toJSON: () => new Map([['X-A', '1']]) } }, /^headers is of the type Map/],
+    [{ template: { id: 'a', variables: { toJSON: () => ({ TOTAL: NaN }) } } }, /^template\.variables\.TOTAL is NaN/],
+    [{ template: { id: ID, variables: { TOTAL: NaN } } }, /^template\.variables\.TOTAL is NaN/],
+    [{ template: { id: ID, variables: { TOTAL: -Infinity } } }, /^template\.variables\.TOTAL is -Infinity/],
+    [{ html: Buffer.from('<p>') }, /^html is bytes/],
+    [{ html: new ArrayBuffer(3) }, /^html is bytes/],
+    [{ tags: [{ name: 'a', value: new Uint16Array(3) }] }, /^tags\.0\.value is bytes/],
+    [{ content: Buffer.from('a') }, /^content is bytes/],
+    [{ headers: new Headers(entries) }, /^headers is of the type Headers/],
+    [{ headers: new Map(entries) }, /^headers is of the type Map/],
+    [{ headers: new URLSearchParams(entries) }, /^headers is of the type URLSearchParams/],
+    [{ headers: form }, /^headers is of the type FormData/],
+    [{ to: new Set(['leo@example.com']) }, /^to is of the type Set/],
+    [{ to: ['ana@example.com', new Set(['leo@example.com'])] }, /^to\.1 is of the type Set/],
+    [{ attachments: [{ filename: 'a', content: new Blob(['a']) }] }, /^attachments\.0\.content is of the type Blob/],
+    [{ attachments: [{ filename: 'a', content: new Response('a').body }] }, /^attachments\.0\.content is of the type ReadableStream/],
+    [{ template: { id: ID, variables: { NAME: new Greeting() } } }, /^template\.variables\.NAME is of the type Greeting/],
+    [{ template: { id: ID, variables: { NAME: new Error('x') } } }, /^template\.variables\.NAME is of the type Error/],
+    [{ template: { id: ID, variables: { NAME: /x/ } } }, /^template\.variables\.NAME is of the type RegExp/],
+    // What React's own renderers give, when nobody waited for them.
+    [{ html: Promise.resolve('<p>Hi</p>') }, /^html is a promise.*await/],
+    [{ html: () => '<p>Hi</p>' }, /^html is a function/],
+    [{ subject: Symbol('x') }, /^subject is a symbol/],
+    [{ tags: 10n }, /^tags is a bigint/],
+    [{ to: ['leo@example.com', undefined] }, /^to\.1 is undefined/],
+    [circular, /^headers holds itself/],
+    [{ get cc() { throw new TypeError('gone'); } }, /cannot be written as JSON: gone/],
+  ]) {
+    const error = await rejection(emails.send(fields === circular ? circular : Object.defineProperties({ ...EMAIL }, Object.getOwnPropertyDescriptors(fields))));
+
+    assert.equal(error.code, 'invalid_request', String(message));
+    assert.match(error.message, message);
+  }
+
+  assert.match((await rejection(emails.batch([EMAIL, { ...EMAIL, scheduled_at: new Date(NaN) }]))).message, /^1\.scheduled_at is an invalid date/);
+  assert.match((await rejection(emails.send(new Greeting()))).message, /^What you gave is of the type Greeting/);
+  assert.match((await rejection(templates.update(ID, { variables: new Set() }))).message, /^variables is of the type Set/);
+  assert.match((await rejection(webhooks.update(ID, new Map()))).message, /^What you gave is of the type Map/);
+
+  let deep = {};
+  for (let level = 0; level < 100_000; level++) deep = { deep };
+  assert.equal((await rejection(emails.send({ ...EMAIL, headers: deep }))).code, 'invalid_request');
 
   assert.equal(api.requests.length, 0);
+});
+
+test('what JSON writes well goes as it would by itself', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID } });
+  const { context } = await import('node:vm').then(({ createContext, runInContext }) => ({ context: runInContext('({ list: ["a", { b: null }] })', createContext()) }));
+  const email = {
+    ...EMAIL,
+    cc: undefined,
+    headers: Object.assign(Object.create(null), { 'X-A': 'a' }),
+    // As the dates of Luxon, Day.js and Temporal are written.
+    scheduled_at: { toJSON: () => '2027-01-01T00:00:00Z' },
+    template: context,
+    url: new URL('https://acme.com/a'),
+    zero: -0,
+    no: false,
+    empty: ['', [], {}],
+    ['__proto__']: { own: true },
+  };
+
+  await api.client().emails.send(email);
+
+  assert.equal(api.requests[0].body, JSON.stringify(email));
+  assert.match(api.requests[0].body, /"scheduled_at":"2027-01-01T00:00:00Z","template":\{"list":\["a",\{"b":null\}\]\},"url":"https:\/\/acme.com\/a","zero":0,/);
 });
 
 test('a React component is refused, since the API would pass over it and nobody would hear', async (t) => {

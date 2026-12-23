@@ -35,38 +35,98 @@ export function query(parameters: object = {}): string {
 }
 
 /**
- * The body as JSON. The bytes of an attachment become base64. What JSON would turn into something else in silence is
- * refused: an invalid date becomes null, and the email would go out at once instead of being scheduled.
+ * The body as JSON, with the bytes of an attachment in base64. What JSON would change or lose in silence is refused, by its
+ * name: an invalid date becomes null, and the email would go out at once; a Headers or a Map becomes {}, and the email would
+ * go without them.
  */
 export function json(body: unknown): string {
   try {
-    return JSON.stringify(body, function (this: Record<string, unknown>, name: string, value: unknown): unknown {
-      const given = this[name];
-
-      if (given instanceof Date && Number.isNaN(given.getTime())) {
-        throw refused(`${name} is an invalid date.`);
-      }
-
-      if (typeof given === 'number' && !Number.isFinite(given)) {
-        throw refused(`${name} is ${given}, which is not a number JSON can hold.`);
-      }
-
-      if (bytesOf(given) !== undefined) {
-        throw refused(`${name} is bytes. Turn them into text first: only the content of an attachment may be bytes.`);
-      }
-
-      // From the attachment itself, before JSON gets to its content: a Buffer would first become a list of numbers.
-      if (typeof value === 'object' && value !== null && 'content' in value) {
-        const content = bytesOf(value.content);
-
-        return content === undefined ? value : { ...value, content: base64(content) };
-      }
-
-      return value;
-    });
+    return JSON.stringify(written(body, '', []));
   } catch (error) {
-    throw error instanceof SendOinkError ? error : refused(`The request cannot be written as JSON: ${(error as Error).message}`);
+    throw error instanceof SendOinkError ? error : refused(`The request cannot be written as JSON: ${error instanceof Error ? error.message : typeof error}.`);
   }
+}
+
+/**
+ * A value as JSON will have it, or a refusal of what JSON has no way to say. `within` are the objects it is in.
+ */
+function written(value: unknown, path: string, within: readonly unknown[]): unknown {
+  const name = path === '' ? 'What you gave' : path;
+
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'undefined' && !Array.isArray(within.at(-1)))) {
+    return value;
+  }
+
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) {
+      return value;
+    }
+
+    throw refused(`${name} is ${value}, which is not a number JSON can hold.`);
+  }
+
+  if (typeof value !== 'object') {
+    throw refused(value === undefined ? `${name} is undefined.` : `${name} is a ${typeof value}, which JSON cannot hold.`);
+  }
+
+  const bytes = bytesOf(value);
+
+  if (bytes !== undefined) {
+    if (/^(?:.+\.)?attachments\.\d+\.content$/.test(path)) {
+      return base64(bytes);
+    }
+
+    throw refused(`${name} is bytes. Turn them into text first: only the content of an attachment may be bytes.`);
+  }
+
+  if (within.includes(value)) {
+    throw refused(`${name} holds itself.`);
+  }
+
+  const around = [...within, value];
+
+  // Dates, those of Luxon, Day.js and Temporal among them, and whatever else knows how to be written.
+  if ('toJSON' in value && typeof value.toJSON === 'function') {
+    const text: unknown = value.toJSON();
+
+    if (text === null || text === undefined) {
+      throw refused(`${name} is an invalid date, or something else that JSON has no value for.`);
+    }
+
+    return written(text, path, around);
+  }
+
+  const at = (place: string | number) => (path === '' ? String(place) : `${path}.${place}`);
+
+  if (Array.isArray(value)) {
+    return Array.from(value, (item, index) => written(item, at(index), around));
+  }
+
+  if (!isPlain(value)) {
+    throw refused(
+      typeOf(value) === 'Promise'
+        ? `${name} is a promise: await it first.`
+        : `${name} is of the type ${typeOf(value)}, and what it holds would be lost. Give a plain object, a list or a text made from it.`,
+    );
+  }
+
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, written(item, at(field), around)]));
+}
+
+/**
+ * Whether an object is one written with braces, or comes from JSON, in this realm or in another: a Map, a Headers or an
+ * object of a class has something between it and the first of all prototypes.
+ */
+function isPlain(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+function typeOf(value: object): string {
+  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1);
+
+  return tag === 'Object' && typeof value.constructor === 'function' && value.constructor.name !== '' ? value.constructor.name : tag;
 }
 
 /**
