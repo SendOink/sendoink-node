@@ -1,0 +1,137 @@
+// What people write, which has to compile.
+import { SendOink, SendOinkError, verifyWebhook } from 'sendoink';
+import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, SendOinkErrorCode, Suppression, WebhookEvent, WebhookEventData } from 'sendoink';
+
+const fetchOfMine: FetchLike = (url, init) => fetch(url, init);
+
+new SendOink();
+new SendOink(undefined);
+export const sendoink = new SendOink('oink_live_...', { baseUrl: 'https://api.sendoink.com', timeout: 10_000, maxRetries: 3, fetch: fetchOfMine });
+new SendOink('oink_live_...', { fetch, dangerouslyAllowBrowser: true });
+
+const email: NewEmail = {
+  from: 'Acme <hello@acme.com>',
+  to: ['leo@example.com', 'ana@example.com'],
+  cc: 'team@example.com',
+  bcc: ['log@example.com'],
+  reply_to: 'support@acme.com',
+  subject: 'Your receipt',
+  html: '<p>Thanks.</p>',
+  text: 'Thanks.',
+  headers: { 'X-Entity-Ref-ID': 'order-1042' },
+  tags: [{ name: 'kind', value: 'receipt' }],
+  scheduled_at: new Date(),
+  attachments: [
+    { filename: 'a.pdf', content: new Uint8Array(3), content_type: 'application/pdf' },
+    { filename: 'b.png', content: 'iVBORw0KGgo=', content_id: 'logo' },
+    { filename: 'c.pdf', path: 'https://acme.com/c.pdf' },
+  ],
+};
+
+const both: Attachment[] = [{ filename: 'a', content: new ArrayBuffer(1) }];
+const batch: BatchEmail[] = [
+  { from: 'a@acme.com', to: 'leo@example.com', subject: 'One', text: 'One' },
+  { to: 'ana@example.com', template: { id: 'receipt', variables: { NAME: 'Ana', TOTAL: 42, NOTE: null } } },
+];
+
+export async function sends(): Promise<string> {
+  const { id, scheduled_at } = await sendoink.emails.send(email);
+  const when: string | undefined = scheduled_at;
+
+  await sendoink.emails.send({ from: 'a@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' }, { idempotencyKey: 'welcome-42', timeout: 5000, maxRetries: 0, signal: AbortSignal.timeout(1000) });
+  await sendoink.emails.send({ to: 'leo@example.com', template: { id: 'receipt' }, attachments: both });
+
+  const { data } = await sendoink.emails.batch(batch, { idempotencyKey: 'news-1' });
+  await sendoink.emails.reschedule(id, { scheduled_at: 'tomorrow at 9am ET' });
+  const { status } = await sendoink.emails.cancel(id);
+  const canceled: 'canceled' = status;
+
+  return [when, canceled, ...data.map((accepted) => accepted.id)].join();
+}
+
+export function waits({ status }: Email): boolean {
+  switch (status) {
+    case 'scheduled':
+    case 'queued':
+    case 'sending':
+      return true;
+    default:
+      return false;
+  }
+}
+
+export async function reads(): Promise<void> {
+  const page: Page<Suppression> = await sendoink.suppressions.list({ origin: 'bounce', limit: 100 });
+  page.has_more satisfies boolean;
+
+  for await (const { email: address, origin } of sendoink.suppressions.listAll({ origin: 'complaint' })) {
+    `${address} ${origin}`.trim();
+  }
+
+  const domains: Domain[] = (await sendoink.domains.list()).data;
+  const { records } = await sendoink.domains.get(domains[0]!.id);
+  const wrong = records.filter(({ problem }) => problem?.code === 'wrong_value');
+  wrong.map(({ problem }) => problem?.message);
+
+  await sendoink.apiKeys.create({ name: 'Store' });
+  await sendoink.apiKeys.create({ name: 'Store', domain_id: domains[0]!.id });
+  const { token } = await sendoink.apiKeys.create({ name: 'Admin', permission: 'full_access' });
+  token.length;
+
+  const messages: ReceivedMessage[] = [];
+  for await (const message of sendoink.inboxes.messages.listAll('inbox')) messages.push(message);
+  const bytes: Uint8Array = await sendoink.inboxes.messages.attachment('inbox', 'message', 0);
+  new TextDecoder().decode(bytes);
+  await sendoink.inboxes.messages.reply('inbox', 'message', { text: 'Hello', scheduled_at: 'in 1 hour' }, { idempotencyKey: 'reply-1' });
+
+  await sendoink.templates.create({ name: 'Receipt', html: '<p>{{NAME}}</p>', variables: [{ key: 'NAME', fallback_value: 'you' }] });
+  await sendoink.templates.update('receipt', { alias: null, text: null });
+  await sendoink.webhooks.replay('webhook', { since: new Date() });
+  await sendoink.webhooks.update('webhook', { status: 'disabled' });
+}
+
+export async function catches(): Promise<number | undefined> {
+  try {
+    await sendoink.emails.send(email);
+  } catch (error) {
+    if (error instanceof SendOinkError) {
+      const code: SendOinkErrorCode = error.code;
+      const problems: string[] | undefined = error.fields?.['to'];
+
+      if (code === 'validation_error' && problems) return problems.length;
+      if (code === 'a_code_of_next_year') return error.status;
+
+      return error.retryAfter;
+    }
+  }
+
+  return undefined;
+}
+
+export async function receives(request: Request): Promise<string | null> {
+  const event = await verifyWebhook(await request.text(), request.headers, 'whsec_...');
+
+  switch (event.type) {
+    case 'email.bounced':
+      return event.data.bounce.message;
+    case 'email.opened':
+      return event.data.open.userAgent;
+    case 'email.clicked':
+      return event.data.click.link;
+    case 'email.failed':
+      return event.data.failed.reason;
+    case 'email.received':
+      return event.data.attachments[0]?.filename ?? event.data.inbox_id;
+    case 'domain.updated':
+      return event.data.records[0]?.status ?? null;
+    case 'suppression.added':
+      return event.data.origin;
+    default:
+      return event.type;
+  }
+}
+
+export const about = (event: Extract<WebhookEvent, { type: 'email.sent' }>): WebhookEventData['email.sent'] => event.data;
+
+// As Express and Node have them.
+export const fromNode = (body: string, headers: { [name: string]: string | string[] | undefined }): Promise<WebhookEvent> => verifyWebhook(body, headers, 'whsec_...');
