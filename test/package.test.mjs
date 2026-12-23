@@ -98,7 +98,8 @@ test('it checks webhooks there too', async () => {
   const secret = `whsec_${key.toString('base64')}`;
 
   // Bytes of another realm, as a test runner that isolates its files has them.
-  assert.equal((await library.verifyWebhook(new TextEncoder().encode(body).buffer, headers, secret)).type, 'email.sent');
+  const event = await library.verifyWebhook(new TextEncoder().encode(body).buffer, headers, secret);
+  assert.equal(`${event.id} ${event.type}`, 'msg_1 email.sent');
   await assert.rejects(library.verifyWebhook(`${body} `, headers, secret), { code: 'webhook_signature_invalid' });
 });
 

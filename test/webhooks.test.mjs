@@ -52,8 +52,37 @@ test('a webhook of SendOink gives its event, from a text or from bytes', async (
   const inTheMiddle = Buffer.concat([Buffer.from('xx'), bytes, Buffer.from('yy')]).subarray(2, 2 + bytes.length);
 
   for (const payload of [BODY, bytes, new Uint8Array(bytes), new Uint8Array(bytes).buffer, inTheMiddle]) {
-    assert.deepEqual(await verifyWebhook(payload, signed(), SECRET), JSON.parse(BODY));
+    assert.deepEqual(await verifyWebhook(payload, signed(), SECRET), { ...JSON.parse(BODY), id: 'msg_01JFQ' });
   }
+});
+
+test('the event has the id that was signed, whatever its body says', async () => {
+  const body = '{"id":"of the body","type":"email.sent","created_at":"x","data":{"id":"of the data"},"__proto__":{"polluted":true}}';
+  const event = await verifyWebhook(body, signed(body, { id: '019b4f0a-7c1e-7d3a-9f52-3b8e6a4c2d10' }), SECRET);
+
+  assert.equal(event.id, '019b4f0a-7c1e-7d3a-9f52-3b8e6a4c2d10');
+  assert.equal(event.data.id, 'of the data');
+  assert.equal(event.polluted, undefined);
+  assert.equal({}.polluted, undefined);
+});
+
+test('the event comes from the bytes that were checked, not from what they became meanwhile', async () => {
+  const forged = Buffer.from(BODY.replace('email.delivered', 'email.bounced!!'));
+
+  for (const bytes of [new Uint8Array(Buffer.from(BODY)), new Uint8Array(Buffer.from(BODY)).buffer]) {
+    const event = verifyWebhook(bytes, signed(), SECRET);
+    // A server that uses the same memory for its next request.
+    new Uint8Array(bytes).set(forged);
+
+    assert.equal((await event).type, 'email.delivered');
+  }
+
+  const headers = signed();
+  const { 'webhook-id': id } = headers;
+  const event = verifyWebhook(BODY, headers, SECRET);
+  headers['webhook-id'] = 'msg_of_another_request';
+
+  assert.equal((await event).id, id);
 });
 
 test('the headers are read as every server has them', async () => {
@@ -61,19 +90,32 @@ test('the headers are read as every server has them', async () => {
   const upper = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()), value]));
   const lists = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, [value]]));
 
-  for (const form of [headers, upper, lists, new Headers(headers), new Map(Object.entries(headers)), { ...headers, get: 'a header named get' }, { ...headers, other: undefined }]) {
+  for (const form of [headers, upper, lists, new Headers(headers), new Map(Object.entries(headers)), Object.assign(Object.create(null), headers), { ...headers, get: 'a header named get' }, { ...headers, other: undefined }]) {
     assert.equal((await verifyWebhook(BODY, form, SECRET)).type, 'email.delivered');
   }
 });
 
-test('the svix headers do when the others are not there, and never mix with them', async () => {
+test('the svix headers count for nothing: without the others, a request may be one sent again', async () => {
   const svix = signed(BODY, { prefix: 'svix' });
 
-  assert.equal((await verifyWebhook(BODY, svix, SECRET)).type, 'email.delivered');
-
-  // One of a pair wrong: the webhook- ones decide.
-  await refusedWith('webhook_signature_invalid', BODY, { ...svix, ...signed(BODY, { secret: OLD_SECRET }) });
+  await refusedWith('webhook_headers_missing', BODY, svix);
+  await refusedWith('webhook_headers_missing', BODY, new Headers(svix));
   await refusedWith('webhook_headers_missing', BODY, { ...svix, 'webhook-id': 'msg_01JFQ' });
+  await refusedWith('webhook_signature_invalid', BODY, { ...svix, ...signed(BODY, { secret: OLD_SECRET }) });
+
+  assert.equal((await verifyWebhook(BODY, { ...svix, 'svix-id': 'other', ...signed() }, SECRET)).id, 'msg_01JFQ');
+});
+
+test('an id with a dot is refused: what was signed could be cut in another place', async () => {
+  // The same bytes are signed: "msg.1780000000" and "1780000000", or "msg" and "1780000000.1780000000.".
+  for (const id of ['msg.01JFQ', 'msg_01JFQ.', '.', `msg_01JFQ.${Math.floor(Date.now() / 1000)}`]) {
+    await refusedWith('webhook_headers_missing', BODY, signed(BODY, { id }));
+  }
+});
+
+test('a secret is taken without the spaces and the line break it was copied with', async () => {
+  assert.equal((await verifyWebhook(BODY, signed(), ` ${SECRET}\r\n`)).type, 'email.delivered');
+  await refusedWith('webhook_signature_invalid', BODY, signed(), ` ${OLD_SECRET}\n`);
 });
 
 test('one byte changed, anywhere, is refused', async () => {
@@ -201,5 +243,5 @@ test('what is signed and is no event is refused, and an event not known yet come
   }
 
   const next = '{"type":"email.levitated","created_at":"2027-01-01T00:00:00.000Z","data":{"height":3}}';
-  assert.deepEqual(await verifyWebhook(next, signed(next), SECRET), JSON.parse(next));
+  assert.deepEqual(await verifyWebhook(next, signed(next), SECRET), { ...JSON.parse(next), id: 'msg_01JFQ' });
 });

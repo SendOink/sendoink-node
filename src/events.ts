@@ -72,6 +72,8 @@ export type WebhookEventType = keyof WebhookEventData;
 /** An event as SendOink posts it. Check its `type`, and TypeScript knows its `data`. */
 export type WebhookEvent = {
   [Type in WebhookEventType]: {
+    /** The same each time the event is sent, which may be more than once: keep the ids of those you have handled. */
+    id: string;
     type: Type;
     /** When it happened. */
     created_at: string;

@@ -38,7 +38,8 @@ export async function verifyWebhook(payload: string | Uint8Array | ArrayBuffer, 
   for (const signature of signaturesIn(signatures)) {
     // Web Crypto's own comparison, which takes the same time wherever the first difference is.
     if (await crypto.subtle.verify('HMAC', hmac, signature, signed)) {
-      return eventIn(body);
+      // From the copy that was checked: the caller's own bytes may be others by now.
+      return eventIn(id, signed.subarray(start.length));
     }
   }
 
@@ -46,7 +47,9 @@ export async function verifyWebhook(payload: string | Uint8Array | ArrayBuffer, 
 }
 
 function keyOf(secret: unknown): Uint8Array<ArrayBuffer> {
-  const key = typeof secret === 'string' && secret.startsWith('whsec_') ? decoded(secret.slice('whsec_'.length)) : undefined;
+  // Without the spaces and the line break that come with a file or a paste.
+  const written = typeof secret === 'string' ? secret.trim() : '';
+  const key = written.startsWith('whsec_') ? decoded(written.slice('whsec_'.length)) : undefined;
 
   if (key === undefined || key.length < SHORTEST_KEY) {
     throw new SendOinkError('webhook_secret_invalid', 'The signing secret is not one: it starts with whsec_ and comes with the endpoint, in signing_secret.');
@@ -66,22 +69,18 @@ function bodyOf(payload: unknown): Uint8Array {
 }
 
 /**
- * The id, the time and the signatures: SendOink's headers or, when none of them is there, the same under Svix's names.
+ * The id, the time and the signatures. SendOink sends the same under Svix's names too, for code written for others: they are
+ * not read here, since a request that has them alone is not as SendOink sent it.
  */
 function signedHeaders(headers: WebhookHeaders): [string, string, string] {
-  for (const prefix of ['webhook', 'svix']) {
-    const found = ['id', 'timestamp', 'signature'].map((name) => header(headers, `${prefix}-${name}`));
+  const [id, timestamp, signature] = ['id', 'timestamp', 'signature'].map((name) => header(headers, `webhook-${name}`));
 
-    if (found.every((value) => value !== undefined)) {
-      return found as [string, string, string];
-    }
-
-    if (found.some((value) => value !== undefined)) {
-      break;
-    }
+  // A dot is what separates the id, the time and the body in what is signed: with one in the id, they could be cut elsewhere.
+  if (id === undefined || id.includes('.') || timestamp === undefined || signature === undefined) {
+    throw new SendOinkError('webhook_headers_missing', 'The request lacks webhook-id, webhook-timestamp or webhook-signature, or its id has a dot, so it is not a webhook of SendOink.');
   }
 
-  throw new SendOinkError('webhook_headers_missing', 'The request lacks webhook-id, webhook-timestamp or webhook-signature, so it is not a webhook of SendOink.');
+  return [id, timestamp, signature];
 }
 
 /**
@@ -124,7 +123,7 @@ function decoded(base64: string): Uint8Array<ArrayBuffer> | undefined {
   }
 }
 
-function eventIn(body: Uint8Array): WebhookEvent {
+function eventIn(id: string, body: Uint8Array): WebhookEvent {
   let event: unknown;
 
   try {
@@ -137,5 +136,5 @@ function eventIn(body: Uint8Array): WebhookEvent {
     throw new SendOinkError('webhook_body_invalid', 'The signature is right, and the body is not an event: {"type", "created_at", "data"}.');
   }
 
-  return event as WebhookEvent;
+  return { ...(event as WebhookEvent), id };
 }
