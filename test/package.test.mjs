@@ -20,6 +20,21 @@ test('import and require give the same three things', () => {
   assert.notEqual(cjs.SendOink, esm.SendOink, 'one of the two builds was not looked at');
 });
 
+test('an error of one build is known in the other by its name, and not by its class', () => {
+  const [error, other] = [cjs, esm].map(({ SendOink }) => {
+    try {
+      return new SendOink('');
+    } catch (thrown) {
+      return thrown;
+    }
+  });
+
+  assert.ok(error instanceof cjs.SendOinkError);
+  assert.ok(!(error instanceof esm.SendOinkError), 'if this holds one day, the note in the README may go');
+  assert.equal(error.name, 'SendOinkError');
+  assert.equal(other.name, error.name);
+});
+
 test('the CommonJS build works like the other', async (t) => {
   const api = await fakeApi(t, { body: { id: ID } });
 

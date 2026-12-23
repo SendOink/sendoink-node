@@ -6,8 +6,8 @@ The official library for [SendOink](https://sendoink.com), the email API for dev
 npm install sendoink
 ```
 
-It needs Node.js 20 or later and has no dependencies. It uses nothing but `fetch` and Web Crypto, so it runs in Deno and
-Bun, and is made for edge runtimes too. TypeScript types are included.
+It needs Node.js 20 or later and has no dependencies. It asks for nothing but `fetch` and Web Crypto, so it runs in Deno,
+Bun and Cloudflare Workers too. TypeScript types are included, for TypeScript 5.0 or later.
 
 ## Send an email
 
@@ -106,18 +106,22 @@ try {
 | `fields` | With `validation_error`: each field, and what is wrong with it. |
 | `retryAfter` | The seconds to wait, when the API said how many. |
 | `idempotencyKey` | The key the email was sent with. |
+| `outcomeUnknown` | `true` when it may have been done all the same: a try got no answer, a 5xx or one that cannot be read, and no later one was accepted. |
 
 The library's own codes: `invalid_configuration`, `invalid_request`, `connection_failed`, `timeout`, `invalid_response`,
 `unexpected_redirect`, and those of `verifyWebhook()`, which start with `webhook_`.
+
+If one part of your program uses `import` and another `require`, there are two classes called `SendOinkError`, and
+`instanceof` knows only its own. `error.name === 'SendOinkError'` holds for both.
 
 Why it throws, where others return `{ data, error }`: an error nobody looked at would be an email that never left, and
 nobody would know. One that is thrown stops the code, or shows in your logs.
 
 ## Retries
 
-A call that fails for a moment (no connection, no answer in time, a 5xx, too many requests) is tried again up to twice,
-after a pause that grows, or the one the API asks for. Any other refusal is thrown at once, and so is a wait of more than
-30 seconds or a spent quota.
+A call that fails for a moment (no connection, no answer in time or none that can be read, a 5xx, too many requests) is
+tried again up to twice, after a pause that grows, or the one the API asks for. Any other refusal is thrown at once, and so
+is a wait of more than 30 seconds or a spent quota.
 
 **Trying again never sends an email twice.** Each send carries an [idempotency key](https://sendoink.com/docs/idempotency),
 the same in all of its tries. Give one of your own when your code may run twice, as in a queue:
@@ -129,11 +133,32 @@ await sendoink.emails.send(
 );
 ```
 
-When every try failed and you cannot tell whether the email was accepted, send it again later with the
-`idempotencyKey` of the error.
+**After any error of a send, sending it again with `error.idempotencyKey` is safe, and it is the only safe way.** The error
+is of the last try alone: a `rate_limit_exceeded` may come after a try whose answer was lost, and that one may have sent the
+email. `error.outcomeUnknown` is `true` then. A `false` is no reason to use another key: Deno, for one, sends a request
+again by itself when a connection it kept is cut, and tells nobody.
 
-What would do more when done twice, such as making an API key or rotating a secret, is tried again only when the API
-said that it did nothing (429). A delete that is tried again may end in `not_found`: the first try had done it.
+```ts
+import { SendOinkError } from 'sendoink';
+
+const email = { from: 'Acme <hello@acme.com>', to: 'leo@example.com', subject: 'Your receipt', text: 'Thanks.' };
+
+try {
+  await sendoink.emails.send(email);
+} catch (error) {
+  if (!(error instanceof SendOinkError)) throw error;
+
+  // Keep the email and its key where your jobs wait. When its turn comes:
+  await sendoink.emails.send(email, { idempotencyKey: error.idempotencyKey });
+}
+```
+
+SendOink remembers a key for as long as it keeps the email, 30 days. The key goes beside the email and not in it, where it
+is refused.
+
+What would do more when done twice, such as making an API key or rotating a secret, is tried again only after a 429, which
+says that this try did nothing. When its `outcomeUnknown` is `true`, look at what is there before you do it again. A delete
+that is tried again may end in `not_found`: the first try had done it.
 
 ## Webhooks
 
@@ -157,11 +182,12 @@ export async function POST(request: Request): Promise<Response> {
 
     return new Response(null, { status: 204 });
   } catch (error) {
-    if (error instanceof SendOinkError) {
-      return new Response('Not a webhook of SendOink.', { status: 401 });
-    }
+    if (!(error instanceof SendOinkError)) throw error;
 
-    throw error;
+    console.error(error.code);
+
+    // A secret that is missing or is not one is a mistake here. Anything else is a request SendOink did not make.
+    return new Response(null, { status: error.code === 'webhook_secret_invalid' ? 500 : 401 });
   }
 }
 ```
@@ -169,8 +195,10 @@ export async function POST(request: Request): Promise<Response> {
 In Express, read the body with `express.raw({ type: 'application/json' })`, and pass `req.body` and `req.headers`.
 
 It checks the signature in constant time, refuses a request more than 5 minutes away from now, and takes either secret
-during a rotation. Do not forget the `await`: without it, nothing was checked. The same event may come more than once, so
-keep the `webhook-id` header of those you have handled.
+during a rotation. Do not forget the `await`: without it, nothing was checked.
+
+The same event may come more than once, with the same `event.id`. Keep the ids of those you have handled, and pass over one
+that comes again. The id is part of what was signed.
 
 ## Lists
 
@@ -216,7 +244,8 @@ const { data: inboxes } = await sendoink.inboxes.list();
 for (const inbox of inboxes) {
   for await (const message of sendoink.inboxes.messages.listAll(inbox.id)) {
     if (message.is_sender_verified && !message.is_spam) {
-      await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' });
+      // The same key at each run, so that nobody is answered twice.
+      await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' }, { idempotencyKey: `reply-${message.id}` });
     }
   }
 }
@@ -240,9 +269,9 @@ const sendoink = new SendOink('oink_live_...', {
 await sendoink.domains.list({ timeout: 5_000, maxRetries: 0, signal: AbortSignal.timeout(20_000) });
 ```
 
-Every method takes `timeout`, `maxRetries` and `signal` as its last argument. A call that you end with a signal rejects
-with the signal's own reason. If it was sending, you cannot tell whether the email left: give it an `idempotencyKey` when
-you mean to try again.
+Every method takes `timeout`, `maxRetries` and `signal` as its last argument, and refuses an option it does not know. A call
+that you end with a signal rejects with the signal's own reason, which has no key in it. If it was sending, the email may
+have left: give it an `idempotencyKey` of your own when you mean to try again.
 
 ## Security
 

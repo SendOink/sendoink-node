@@ -47,7 +47,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "npm run build && npm run test:types && npm run test:unit",
-    "test:unit": "node --test test/client.test.mjs test/requests.test.mjs test/retries.test.mjs test/errors.test.mjs test/pages.test.mjs test/webhooks.test.mjs test/package.test.mjs",
+    "test:unit": "node --test test/client.test.mjs test/requests.test.mjs test/retries.test.mjs test/errors.test.mjs test/pages.test.mjs test/webhooks.test.mjs test/package.test.mjs test/readme.test.mjs",
     "test:types": "node scripts/check-types.mjs",
     "test:live": "node --test test/live/live.test.mjs",
     "prepack": "npm run build",
