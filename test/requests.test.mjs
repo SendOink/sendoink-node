@@ -446,6 +446,23 @@ test('a text, a number or a yes in a box is what it holds, as the html`` of Hono
   assert.match(api.requests[0].body, /"html":"<p>Hi<\/p>","text":"Hi","template":\{"variables":\{"TOTAL":10,"PAID":false\}\},"attachments":\[\{"filename":"a","content":"YQ=="\}\]/);
 });
 
+test('what another package adds to every object stops no call', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
+  t.after(() => delete Object.prototype.shout);
+  Object.prototype.shout = 'HI';
+  class Variables {
+    NAME = 'Leo';
+  }
+
+  const client = api.client();
+  await client.emails.send({ ...EMAIL, template: { id: ID, variables: new Variables() } }, { timeout: 5_000 });
+  await client.suppressions.list({ limit: 1 });
+  await client.webhooks.list({});
+
+  assert.deepEqual(JSON.parse(api.requests[0].body).template, { id: ID, variables: { NAME: 'Leo' } });
+  assert.equal(api.requests.length, 3);
+});
+
 test('an idempotency key in the wrong place is refused, saying where it goes', async (t) => {
   const api = await fakeApi(t, { body: { id: ID, data: [] } });
   const { emails, inboxes } = api.client();

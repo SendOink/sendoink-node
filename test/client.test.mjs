@@ -151,7 +151,6 @@ test('an option the client does not know is refused, and what it holds is not re
     [{ baseURL: 'https://hunter2.example' }, /^baseURL is not an option.*baseUrl, timeout, maxRetries, fetch and dangerouslyAllowBrowser/],
     [{ apiKey: KEY }, /^apiKey is not an option.*The API key comes first/],
     [{ idempotencyKey: 'hunter2' }, /^idempotencyKey is not an option/],
-    [Object.create({ retries: 'hunter2' }), /^retries is not an option/],
     ['hunter2', /^The options are an object/],
     [[], /^The options are an object/],
     [42, /^The options are an object/],

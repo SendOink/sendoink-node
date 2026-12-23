@@ -7,7 +7,7 @@ import type { SendOinkError } from './errors.js';
 export function known(given: unknown, names: readonly string[], refuse: (message: string) => SendOinkError, what: { all: string; one: string; hint: string }): Record<string, unknown> {
   const object = objectOrNothing(given, refuse, what.all);
 
-  for (const name in object) {
+  for (const name of Object.keys(object)) {
     if (object[name] !== undefined && !names.includes(name)) {
       throw refuse(`${name} is not ${what.one}, which are ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. ${what.hint}`);
     }
