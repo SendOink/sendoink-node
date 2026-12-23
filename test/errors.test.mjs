@@ -157,3 +157,22 @@ test('a key cut in half by the length of a message is not left there', async () 
 
   assert.ok(!(await rejection(new SendOink(KEY, { fetch, maxRetries: 0 }).domains.list())).message.includes(KEY.slice(0, 15)));
 });
+
+test('what a framework throws through fetch to draw the page later is left to it', async () => {
+  // As Next.js does with a page it was drawing once and for all. Taken for a failure, it would be tried again, and the build would fail.
+  const later = Object.assign(new Error('Dynamic server usage: no-store fetch'), { digest: 'DYNAMIC_SERVER_USAGE' });
+  let tries = 0;
+  const sendoink = new SendOink(KEY, {
+    fetch: async () => {
+      tries++;
+      throw later;
+    },
+  });
+
+  assert.equal(await rejection(sendoink.domains.list()), later);
+  assert.equal(tries, 1);
+
+  // A digest is a text. Anything else under that name is a failure like the others.
+  later.digest = 7;
+  assert.equal((await rejection(sendoink.domains.list({ maxRetries: 0 }))).code, 'connection_failed');
+});

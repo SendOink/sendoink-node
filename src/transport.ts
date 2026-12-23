@@ -115,6 +115,12 @@ export class Transport {
       init.body = json(call.body);
     }
 
+    // Next.js keeps what fetch read in a page, and would show an email as queued for ever. Only where it is known: a
+    // Cloudflare Worker with an older compatibility date refuses the whole request for it.
+    if (typeof Request === 'function' && 'cache' in Request.prototype) {
+      init.cache = 'no-store';
+    }
+
     let outcomeUnknown = false;
 
     for (let tries = 1; ; tries++) {
@@ -187,6 +193,11 @@ export class Transport {
       response = await send(url, init);
       bytes = new Uint8Array(await response.arrayBuffer());
     } catch (error) {
+      // How Next.js and React stop a page to draw it at each visit, and not a failure: theirs to catch.
+      if (isObject(error) && typeof error.digest === 'string') {
+        throw error;
+      }
+
       throw new SendOinkError('connection_failed', `The API could not be reached, or stopped answering: ${this.#redact(reasonOf(error)).slice(0, 200)}.`);
     }
 

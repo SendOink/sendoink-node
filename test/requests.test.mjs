@@ -535,3 +535,34 @@ test('text of any language arrives as it was written', async (t) => {
 
   assert.equal((await api.client().emails.send({ ...EMAIL, subject })).echo, subject);
 });
+
+test('no answer is kept by a framework, where the runtime knows how to be told', async (t) => {
+  const asked = [];
+  const { client } = await fakeApi(t);
+  const sendoink = client({
+    fetch: async (url, init) => {
+      asked.push(init);
+      return Response.json({ id: ID, data: [] });
+    },
+  });
+  const known = Object.getOwnPropertyDescriptor(Request.prototype, 'cache');
+  const { Request: whole } = globalThis;
+  t.after(() => {
+    globalThis.Request = whole;
+    Object.defineProperty(Request.prototype, 'cache', known);
+  });
+
+  await sendoink.emails.get(ID);
+  await sendoink.domains.list();
+  await sendoink.emails.send(EMAIL);
+  assert.deepEqual(asked.map(({ cache }) => cache), ['no-store', 'no-store', 'no-store']);
+
+  // A Cloudflare Worker of an older date throws at the word itself.
+  delete Request.prototype.cache;
+  await sendoink.emails.get(ID);
+  assert.equal('cache' in asked[3], false);
+
+  delete globalThis.Request;
+  await sendoink.emails.get(ID);
+  assert.equal('cache' in asked[4], false);
+});
