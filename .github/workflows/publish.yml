@@ -1,0 +1,77 @@
+# Publishes a version to npm, by trusted publishing: there is no token anywhere. To publish 1.2.3:
+#
+#   1. Put 1.2.3 in package.json, src/version.ts and CHANGELOG.md, and merge it into main.
+#   2. Tag that commit v1.2.3, and push the tag.
+#   3. Approve the "npm" environment, which waits for a person.
+#
+# Nothing else starts it, and it refuses a tag that is not the version in package.json, or not on main.
+name: Publish
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  # Everything that runs code of other people, the compiler above all, runs here, where there is nothing to steal.
+  build:
+    if: github.repository == 'SendOink/sendoink-node'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Refuse a tag that is not this version, or not on main
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME and package.json says $version."
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          fi
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm pack
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package
+          path: sendoink-*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only npm runs here, with the right to publish and nothing to compile or install.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: package
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm publish ./sendoink-*.tgz --ignore-scripts
