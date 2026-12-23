@@ -29,13 +29,19 @@ export function sendable(email: unknown, right: string): object {
     throw refused('This library does not render React. Render the component to HTML, and pass it in html.');
   }
 
-  for (const fields of [email, headers ?? {}] as Record<string, unknown>[]) {
-    const misplaced = Object.keys(fields).find((name) => /^(?:.+-)?idempotency[-_]?key$/i.test(name) && fields[name] !== undefined);
+  // Among its headers, the names by which the API knows a key. Any other is a header of the email, and goes with it.
+  const misplaced = given(email, /^idempotency[-_]?key$/i) ?? given(headers, /^(?:sendoink-|resend-)?idempotency-key$/i);
 
-    if (misplaced !== undefined) {
-      throw refused(`${misplaced} is in the email, where nothing reads it. It is an option: ${right}.`);
-    }
+  if (misplaced !== undefined) {
+    throw refused(`${misplaced} is in the email, where it stops no repeat. It is an option: ${right}.`);
   }
 
   return email;
+}
+
+/** The first field of this name that has a value. */
+function given(fields: unknown, name: RegExp): string | undefined {
+  const values = (fields ?? {}) as Record<string, unknown>;
+
+  return Object.keys(values).find((field) => name.test(field) && values[field] !== undefined);
 }

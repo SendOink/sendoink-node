@@ -467,7 +467,7 @@ test('an idempotency key in the wrong place is refused, saying where it goes', a
   const api = await fakeApi(t, { body: { id: ID, data: [] } });
   const { emails, inboxes } = api.client();
 
-  for (const wrong of [{ idempotencyKey: 'order-1' }, { idempotency_key: 'order-1' }, { 'Idempotency-Key': 'order-1' }, { headers: { 'Idempotency-Key': 'order-1' } }, { headers: { 'resend-idempotency-key': 'order-1' } }]) {
+  for (const wrong of [{ idempotencyKey: 'order-1' }, { idempotency_key: 'order-1' }, { 'Idempotency-Key': 'order-1' }, { headers: { 'Idempotency-Key': 'order-1' } }, { headers: { 'IDEMPOTENCY-KEY': 'order-1' } }, { headers: { 'resend-idempotency-key': 'order-1' } }, { headers: { 'SendOink-Idempotency-Key': 'order-1' } }]) {
     const what = JSON.stringify(wrong);
 
     for (const [call, right] of [
@@ -486,7 +486,10 @@ test('an idempotency key in the wrong place is refused, saying where it goes', a
   assert.equal(api.requests.length, 0);
 
   await emails.send({ ...EMAIL, idempotencyKey: undefined, headers: { 'X-Entity-Ref-ID': 'idempotency-key' } });
-  assert.equal(api.requests.length, 1);
+  // A header of the email like any other: the API sends it.
+  await emails.send({ ...EMAIL, headers: { 'X-Idempotency-Key': 'order-1' } });
+  assert.equal(api.requests.length, 2);
+  assert.deepEqual(JSON.parse(api.requests[1].body).headers, { 'X-Idempotency-Key': 'order-1' });
 });
 
 test('an option that no method knows is refused by every one of them', async (t) => {
