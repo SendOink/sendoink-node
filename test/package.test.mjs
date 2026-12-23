@@ -43,6 +43,19 @@ test('it needs nothing at run time, and nothing runs when it is installed', () =
   }
 });
 
+test('provenance is asked for by the workflow, and not where the first version is published by hand', () => {
+  assert.deepEqual(manifest.publishConfig, { access: 'public' });
+  assert.match(read('.github/workflows/publish.yml'), /npm publish \.\/sendoink-\*\.tgz --ignore-scripts --provenance$/m);
+});
+
+test('the only job that may publish waits for the environment a person approves', () => {
+  const [, publish] = read('.github/workflows/publish.yml').split(/^  publish:$/m);
+
+  assert.match(publish, /^    environment: npm$/m);
+  assert.equal(read('.github/workflows/publish.yml').match(/id-token: write/g).length, 1);
+  assert.match(publish, /id-token: write/);
+});
+
 /**
  * The library in a world of its own, which has the web's own APIs and nothing of Node.js, as edge runtimes do.
  */

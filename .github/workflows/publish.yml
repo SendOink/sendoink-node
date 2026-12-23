@@ -4,7 +4,20 @@
 #   2. Tag that commit v1.2.3, and push the tag.
 #   3. Approve the "npm" environment, which waits for a person.
 #
-# Nothing else starts it, and it refuses a tag that is not the version in package.json, or not on main.
+# It refuses a tag that is not the version in package.json, or not on main. That guards against a slip, and not against
+# somebody who may push: a tag runs this file as it is in the commit the tag points to, checks taken out and all. What holds
+# them is outside the repository, and publishing is only as safe as these settings:
+#
+#   - npm, the package's trusted publisher: this repository, this file, and the environment "npm" filled in. Without the
+#     environment, any workflow of the repository in a file of this name publishes.
+#   - npm, the package's publishing access: two-factor authentication required and tokens disallowed, so that there is no
+#     other way in.
+#   - GitHub, the environment "npm": a required reviewer who is a person and not the machine account, "Prevent self-review"
+#     on, administrators not allowed to bypass it, and only tags v* may deploy to it. Make it before the first tag: GitHub
+#     makes a missing environment by itself, with no protection.
+#   - GitHub, a ruleset on tags v*: who may create them, and that nobody moves or deletes one.
+#   - GitHub, the machine account: it may write to the repository and is no administrator of it, or it could change all of
+#     the above.
 name: Publish
 
 on:
@@ -74,4 +87,6 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - run: npm publish ./sendoink-*.tgz --ignore-scripts
+      # Trusted publishing adds provenance by itself, and publishes without it, in silence, when it cannot. Asked for here,
+      # it is that or nothing.
+      - run: npm publish ./sendoink-*.tgz --ignore-scripts --provenance

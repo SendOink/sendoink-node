@@ -54,8 +54,7 @@
     "prepublishOnly": "npm test"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
