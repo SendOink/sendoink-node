@@ -58,17 +58,34 @@ test('it needs nothing at run time, and nothing runs when it is installed', () =
   }
 });
 
-test('provenance is asked for by the workflow, and not where the first version is published by hand', () => {
+test('the workflow stages a version, with provenance or not at all, and never publishes one', () => {
+  const workflow = read('.github/workflows/publish.yml');
+  const commands = workflow.replace(/^\s*#.*$/gm, '');
+
+  assert.deepEqual(commands.match(/npm (?:publish|stage|dist-tag|unpublish|exec)\b.*|npx .*/g), ['npm stage publish ./sendoink-*.tgz --ignore-scripts --provenance']);
+  // An npm that knows how to stage comes with this Node.js, and no other is installed over it.
+  assert.match(commands, /^  NODE: 24\.24\.0$/m);
+  assert.deepEqual(commands.match(/node-version: .*/g), Array(2).fill('node-version: ${{ env.NODE }}'));
+  // Where a version is published by hand, no provenance can be made, and asking for it here would stop that.
   assert.deepEqual(manifest.publishConfig, { access: 'public' });
-  assert.match(read('.github/workflows/publish.yml'), /npm publish \.\/sendoink-\*\.tgz --ignore-scripts --provenance$/m);
 });
 
-test('the only job that may publish waits for the environment a person approves', () => {
-  const [, publish] = read('.github/workflows/publish.yml').split(/^  publish:$/m);
+test('one job alone may stage, and it runs nothing that came with the code', () => {
+  const [build, stage] = read('.github/workflows/publish.yml').replace(/^\s*#.*$/gm, '').split(/^  stage:$/m);
 
-  assert.match(publish, /^    environment: npm$/m);
-  assert.equal(read('.github/workflows/publish.yml').match(/id-token: write/g).length, 1);
-  assert.match(publish, /id-token: write/);
+  assert.match(stage, /^    environment: npm$/m);
+  assert.match(stage, /^    permissions:\n      id-token: write\n    steps:$/m);
+  assert.ok(!build.includes('id-token'));
+  assert.match(build, /^permissions: \{\}$/m);
+  assert.ok(!/checkout|npm (?:ci|install|run|test|pack)/.test(stage));
+});
+
+test('every action is GitHub\'s own, and held to a commit', () => {
+  for (const file of files('.github/workflows')) {
+    for (const [, action] of readFileSync(file, 'utf8').matchAll(/uses: (.*)/g)) {
+      assert.match(action, /^actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+    }
+  }
 });
 
 /**

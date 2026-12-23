@@ -1,23 +1,32 @@
-# Publishes a version to npm, by trusted publishing: there is no token anywhere. To publish 1.2.3:
+# Publishes a version to npm in two steps. This workflow stages it, by trusted publishing: there is no token anywhere. Then
+# the npm account sendoink approves it with its second factor, and until then nobody can install it. To publish 1.2.3:
 #
 #   1. Put 1.2.3 in package.json, src/version.ts and CHANGELOG.md, and merge it into main.
 #   2. Tag that commit v1.2.3, and push the tag.
-#   3. Approve the "npm" environment, which waits for a person.
+#   3. Make the package yourself: the same commit gives the same bytes, on Windows as on Linux, so the shasum this prints
+#      is the one npm has to show. It stops at a tag that is not on main, before it runs anything that came with it.
 #
-# It refuses a tag that is not the version in package.json, or not on main. That guards against a slip, and not against
-# somebody who may push: a tag runs this file as it is in the commit the tag points to, checks taken out and all. What holds
-# them is outside the repository, and publishing is only as safe as these settings:
+#        git fetch origin --tags && git switch --detach v1.2.3 && git merge-base --is-ancestor HEAD origin/main &&
+#          npm ci --ignore-scripts && npm pack
 #
-#   - npm, the package's trusted publisher: this repository, this file, and the environment "npm" filled in. Without the
-#     environment, any workflow of the repository in a file of this name publishes.
+#   4. On npmjs.com, under Staged Packages, approve the version if its shasum is that one. Reject it if it is not, and any
+#      version that nobody asked for.
+#
+# The workflow refuses a tag that is not the version in package.json, or not on main. That guards against a slip, and not
+# against somebody who may push: a tag runs this file as it is in the commit the tag points to, checks taken out and all.
+# All that such a tag can do is stage a version, which waits for step 4, and leave a line about it in Sigstore's public
+# log. What holds it to that is outside the repository:
+#
+#   - npm, the package's trusted publisher: this repository, this file, the environment "npm" filled in, and neither
+#     "npm publish" nor "npm dist-tag" allowed, so that staging is all it may do. npm drops one that has published nothing
+#     in its first 48 hours: make it on the day of a version, and approve that version within them.
 #   - npm, the package's publishing access: two-factor authentication required and tokens disallowed, so that there is no
 #     other way in.
-#   - GitHub, the environment "npm": a required reviewer who is a person and not the machine account, "Prevent self-review"
-#     on, administrators not allowed to bypass it, and only tags v* may deploy to it. Make it before the first tag: GitHub
-#     makes a missing environment by itself, with no protection.
+#   - GitHub, the environment "npm": only tags v* may deploy to it. It has no reviewer: the page of a run is public, and
+#     says who approved it. Make it before the first tag: GitHub makes a missing environment by itself, open to any branch.
 #   - GitHub, a ruleset on tags v*: who may create them, and that nobody moves or deletes one.
-#   - GitHub, the machine account: it may write to the repository and is no administrator of it, or it could change all of
-#     the above.
+#   - GitHub, the machine account: it may write to the repository and is no administrator of it, or it could change the
+#     last two.
 name: Publish
 
 on:
@@ -25,6 +34,10 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions: {}
+
+env:
+  # An exact one, for the npm inside it, 11.21.3: staging asks for 11.15.0 at least.
+  NODE: 24.24.0
 
 concurrency:
   group: publish
@@ -45,7 +58,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE }}
           package-manager-cache: false
       - name: Refuse a tag that is not this version, or not on main
         run: |
@@ -70,8 +83,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Only npm runs here, with the right to publish and nothing to compile or install.
-  publish:
+  # Only npm runs here, with the right to stage and nothing to compile or install.
+  stage:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -84,9 +97,9 @@ jobs:
           name: package
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE }}
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      # Trusted publishing adds provenance by itself, and publishes without it, in silence, when it cannot. Asked for here,
+      # Trusted publishing adds provenance by itself, and goes on without it, in silence, when it cannot. Asked for here,
       # it is that or nothing.
-      - run: npm publish ./sendoink-*.tgz --ignore-scripts --provenance
+      - run: npm stage publish ./sendoink-*.tgz --ignore-scripts --provenance
