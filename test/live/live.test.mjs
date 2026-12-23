@@ -71,6 +71,31 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     }
   });
 
+  test('the key of an error finds the email that left before it', async () => {
+    const answers = [];
+    const unlucky = new SendOink(sendingKey, {
+      baseUrl,
+      timeout,
+      fetch: async (url, init) => {
+        if (answers.length > 0) {
+          return Response.json({ error: { code: 'rate_limit_exceeded', message: 'Too many.' } }, { status: 429, headers: { 'Retry-After': '0' } });
+        }
+
+        answers.push(await (await fetch(url, init)).json());
+        throw new TypeError('The connection was cut.');
+      },
+    });
+
+    const error = await rejection(unlucky.emails.send(email));
+    assert.deepEqual([error.code, error.outcomeUnknown], ['rate_limit_exceeded', true]);
+    assert.deepEqual([await sender.emails.send(email, { idempotencyKey: error.idempotencyKey })], answers);
+
+    // One refused before anything was done is known not to have left.
+    const refused = await rejection(sender.emails.send({ ...email, to: 'nobody' }));
+    assert.deepEqual([refused.code, refused.outcomeUnknown], ['validation_error', false]);
+    assert.ok(refused.idempotencyKey);
+  });
+
   test('two calls are two emails, and the same key is one', async () => {
     const [first, second] = [await sender.emails.send(email), await sender.emails.send(email)];
     assert.notEqual(first.id, second.id);

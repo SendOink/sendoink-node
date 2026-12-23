@@ -101,6 +101,10 @@ export async function catches(): Promise<number | undefined> {
       if (code === 'validation_error' && problems) return problems.length;
       if (code === 'a_code_of_next_year') return error.status;
 
+      if (error.outcomeUnknown) {
+        await sendoink.emails.send(email, { idempotencyKey: error.idempotencyKey });
+      }
+
       return error.retryAfter;
     }
   }
@@ -110,6 +114,9 @@ export async function catches(): Promise<number | undefined> {
 
 export async function receives(request: Request): Promise<string | null> {
   const event = await verifyWebhook(await request.text(), request.headers, 'whsec_...');
+  const id: string = event.id;
+
+  if (id === 'seen') return null;
 
   switch (event.type) {
     case 'email.bounced':

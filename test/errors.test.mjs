@@ -73,18 +73,19 @@ test('fields that are no lists of texts do no harm', async (t) => {
 test('an answer that is not one of the API\'s is an error, never an email that seems sent', async (t) => {
   for (const body of ['<h1>Welcome</h1>', '', 'null', '"ok"', '[]', '{}', '{"id":42}', '{"id":null}', '{"id":', '{"data":[]}']) {
     const api = await fakeApi(t, { status: 200, body });
-    const error = await rejection(api.client().emails.send(EMAIL));
+    const error = await rejection(api.client({ maxRetries: 0 }).emails.send(EMAIL));
 
     assert.equal(error.code, 'invalid_response', body);
     assert.equal(error.status, 200);
+    assert.equal(error.outcomeUnknown, true);
     assert.match(error.idempotencyKey, /^sendoink-node-/);
   }
 
   for (const body of ['{"id":"x"}', '{"data":{}}', '{"data":null}', '[]']) {
     const api = await fakeApi(t, { status: 200, body });
 
-    assert.equal((await rejection(api.client().domains.list())).code, 'invalid_response', body);
-    assert.equal((await rejection(api.client().emails.batch([EMAIL]))).code, 'invalid_response', body);
+    assert.equal((await rejection(api.client({ maxRetries: 0 }).domains.list())).code, 'invalid_response', body);
+    assert.equal((await rejection(api.client({ maxRetries: 0 }).emails.batch([EMAIL]))).code, 'invalid_response', body);
   }
 
   const replay = await fakeApi(t, { status: 200, body: '[]' });
@@ -108,6 +109,8 @@ test('a redirect is never followed, so the key goes nowhere else', async (t) => 
 
       assert.equal(error.code, 'unexpected_redirect');
       assert.equal(error.status, status);
+      // After a POST, 303 is how much of the web says that it was done.
+      assert.equal(error.outcomeUnknown, error.idempotencyKey !== undefined);
     }
 
     assert.equal(api.requests.length, 3);

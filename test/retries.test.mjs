@@ -19,6 +19,8 @@ const NOBODY_KNOWS = {
   'a 502 of something on the way': { status: 502, body: '<h1>Bad gateway</h1>' },
   'a 503': refusal(503, 'service_unavailable'),
   'a 504': { status: 504, body: '' },
+  'an answer nobody can read': { status: 200, body: '<h1>Welcome to the hotel Wi-Fi</h1>' },
+  'an answer cut short that seems whole': { status: 200, body: '{"id":"019b4f0a-7c1e' },
 };
 
 for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
@@ -70,7 +72,6 @@ for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
       (client) => client.templates.publish(ID),
       (client) => client.templates.list(),
       (client) => client.webhooks.delete(ID),
-      (client) => client.inboxes.messages.raw(ID, ID),
     ];
 
     for (const call of calls) {
@@ -158,12 +159,106 @@ test('no other 4xx is tried again, not even once', async (t) => {
   assert.deepEqual(waits, []);
 });
 
-test('an answer that is not one of the API\'s is not tried again: it may have been done', async (t) => {
+test('a download whose answer was lost is asked for again', async (t) => {
   skipWaits(t);
-  const api = await fakeApi(t, { status: 200, body: '<h1>Welcome to the hotel Wi-Fi</h1>' });
 
-  assert.equal((await rejection(api.client().emails.send(EMAIL))).code, 'invalid_response');
-  assert.equal(api.requests.length, 1);
+  for (const failure of [hangUp, cutInTheMiddle, refusal(503, 'service_unavailable')]) {
+    const api = await fakeApi(t, failure, { body: 'From: leo@example.com' });
+    const { messages } = api.client().inboxes;
+
+    assert.equal(new TextDecoder().decode(await messages.raw(ID, ID)), 'From: leo@example.com');
+    assert.equal(api.requests.length, 2);
+  }
+});
+
+const REFUSALS = {
+  'the rate': refusal(429, 'rate_limit_exceeded'),
+  'a long wait': refusal(429, 'rate_limit_exceeded', { headers: { 'Retry-After': '3600' } }),
+  'the quota, which the email may have spent': refusal(429, 'daily_quota_exceeded'),
+  'a key revoked meanwhile': refusal(401, 'invalid_api_key'),
+  'a time that passed meanwhile': refusal(422, 'validation_error', { fields: { scheduled_at: ['It is past.'] } }),
+  'a team stopped meanwhile': refusal(403, 'sending_paused'),
+  'a key of another request': refusal(409, 'idempotency_key_reused'),
+};
+
+for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
+  test(`after ${what}, the error says that the email may have left, whatever came after it`, async (t) => {
+    skipWaits(t);
+
+    for (const [last, refused] of Object.entries(REFUSALS)) {
+      const api = await fakeApi(t, failure, refused);
+      const error = await rejection(api.client().emails.send(EMAIL));
+
+      assert.equal(error.code, refused.body.error.code, last);
+      assert.equal(error.outcomeUnknown, true, last);
+      assert.equal(error.idempotencyKey, keys(api)[0], last);
+    }
+
+    const never = await fakeApi(t, failure);
+
+    for (const call of [(client) => client.emails.batch([EMAIL]), (client) => client.inboxes.messages.reply(ID, ID, { text: 'Hi' }), (client) => client.apiKeys.create({ name: 'Store' }), (client) => client.domains.delete(ID)]) {
+      assert.equal((await rejection(call(never.client()))).outcomeUnknown, true, String(call));
+    }
+
+    // Nothing was asked for but to look.
+    assert.equal((await rejection(never.client().emails.get(ID))).outcomeUnknown, false);
+  });
+}
+
+test('an email that was refused, and never lost, did not leave', async (t) => {
+  skipWaits(t);
+
+  for (const [what, refused] of Object.entries(REFUSALS)) {
+    const api = await fakeApi(t, refusal(429, 'rate_limit_exceeded'), refused);
+
+    assert.equal((await rejection(api.client().emails.send(EMAIL))).outcomeUnknown, false, what);
+  }
+});
+
+test('no answer in time leaves the outcome unknown too, and one that came at last settles it', async (t) => {
+  const silent = () => {};
+  const busy = await fakeApi(t, silent, refusal(429, 'monthly_quota_exceeded'));
+  const error = await rejection(busy.client({ timeout: 60 }).emails.send(EMAIL));
+
+  assert.equal(error.code, 'monthly_quota_exceeded');
+  assert.equal(error.outcomeUnknown, true);
+
+  const api = await fakeApi(t, silent, ok);
+  assert.deepEqual(await api.client({ timeout: 60 }).emails.send(EMAIL), ok.body);
+});
+
+test('a code of the API that reads like one of the library\'s is a refusal all the same', async (t) => {
+  skipWaits(t);
+
+  for (const code of ['timeout', 'connection_failed', 'invalid_response', 'unexpected_redirect']) {
+    const api = await fakeApi(t, refusal(400, code), ok);
+    const error = await rejection(api.client().emails.send(EMAIL));
+
+    assert.equal(error.outcomeUnknown, false, code);
+    assert.equal(api.requests.length, 1, code);
+  }
+});
+
+test('whatever is wrong with a send, its error has the key it was given', async (t) => {
+  const api = await fakeApi(t, ok);
+  const { emails, inboxes } = api.client();
+  const options = { idempotencyKey: 'order-1' };
+
+  for (const call of [
+    () => emails.send({ ...EMAIL, react: {} }, options),
+    () => emails.send({ ...EMAIL, scheduled_at: new Date(NaN) }, options),
+    () => emails.send(EMAIL, { ...options, retries: 3 }),
+    () => emails.send(EMAIL, { ...options, timeout: -1 }),
+    () => emails.batch(null, options),
+    () => inboxes.messages.reply(ID, '..', { text: 'Hi' }, options),
+  ]) {
+    const error = await rejection(call());
+
+    assert.equal(error.idempotencyKey, 'order-1', String(call));
+    assert.equal(error.outcomeUnknown, false, String(call));
+  }
+
+  assert.equal(api.requests.length, 0);
 });
 
 test('past the rate, even what is not repeatable waits as long as the API says: nothing was done', async (t) => {

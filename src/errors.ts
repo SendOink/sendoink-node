@@ -37,7 +37,7 @@ export type LibraryErrorCode =
   | 'connection_failed'
   /** No whole answer came within the timeout. */
   | 'timeout'
-  /** An answer came, and it is not one of the API's. */
+  /** An answer came, and it is not one of the API's: something else on the way wrote it, or it was cut short. */
   | 'invalid_response'
   /** The answer led to another address, and the key is never sent there. */
   | 'unexpected_redirect'
@@ -57,6 +57,7 @@ export interface SendOinkErrorDetails {
   fields?: Record<string, string[]> | undefined;
   retryAfter?: number | undefined;
   idempotencyKey?: string | undefined;
+  outcomeUnknown?: boolean | undefined;
 }
 
 /**
@@ -79,10 +80,17 @@ export class SendOinkError extends Error {
   readonly retryAfter: number | undefined;
 
   /**
-   * The key the email was sent with, given or made by the library. When you cannot tell whether an email was accepted
-   * (`connection_failed`, `timeout`, a 5xx), send it again with this key: it goes out once.
+   * The key the email was sent with, given or made by the library. After any error of a send, sending it again with this
+   * key is safe, and it is the only safe way.
    */
   readonly idempotencyKey: string | undefined;
+
+  /**
+   * Whether it may have been done all the same: one of the tries ended with nobody knowing (no answer in time, a cut
+   * connection, a 5xx, an answer that cannot be read), and none after it was accepted. `code` is of the last try alone: a
+   * `rate_limit_exceeded` may come after an email that left.
+   */
+  readonly outcomeUnknown: boolean;
 
   constructor(code: SendOinkErrorCode, message: string, details: SendOinkErrorDetails = {}) {
     super(message);
@@ -91,6 +99,7 @@ export class SendOinkError extends Error {
     this.fields = details.fields;
     this.retryAfter = details.retryAfter;
     this.idempotencyKey = details.idempotencyKey;
+    this.outcomeUnknown = details.outcomeUnknown ?? false;
   }
 }
 

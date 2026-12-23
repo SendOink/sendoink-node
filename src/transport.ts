@@ -21,9 +21,10 @@ export interface RequestOptions {
 export interface SendOptions extends RequestOptions {
   /**
    * 1 to 256 visible ASCII characters that name this email in your system, such as `order-1042-receipt`: sent twice with
-   * the same key, it goes out once. When left out, the library makes one for the retries of this call alone.
+   * the same key, it goes out once. When left out, the library makes one for the retries of this call alone. After any
+   * error of a send, sending it again with `error.idempotencyKey` is safe, and it is the only safe way.
    */
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -114,14 +115,24 @@ export class Transport {
       init.body = json(call.body);
     }
 
+    let outcomeUnknown = false;
+
     for (let tries = 1; ; tries++) {
       try {
         return (await this.#try(call, url, init, timeout, signal)) as T;
       } catch (error) {
-        const wait = error instanceof SendOinkError && tries <= maxRetries ? waitBefore(error, call, tries) : undefined;
+        if (!(error instanceof SendOinkError)) {
+          throw error;
+        }
+
+        // Only an answer that it was done settles it. A refusal does not: the API looks at the key, the rate and the fields
+        // before it looks for an email accepted already, and the try nobody heard of may still be at work. To read does nothing.
+        outcomeUnknown ||= call.method !== 'GET' && mayHaveBeenDone(error);
+
+        const wait = tries <= maxRetries ? waitBefore(error, call, tries) : undefined;
 
         if (wait === undefined) {
-          throw error;
+          throw Object.assign(error, { outcomeUnknown });
         }
 
         await sleep(wait, signal);
@@ -242,13 +253,21 @@ export class Transport {
 }
 
 /**
+ * Whether a try that ended so may have been done: anything but a 4xx, which is how a request is told that it was not. By the
+ * status and not by the code, which is the API's to choose.
+ */
+function mayHaveBeenDone({ status }: SendOinkError): boolean {
+  return status === undefined || status < 400 || status >= 500;
+}
+
+/**
  * The milliseconds to wait before trying again; undefined for what is not to be tried again.
  */
 function waitBefore(error: SendOinkError, call: Call, tries: number): number | undefined {
   const isRetried =
     error.status === 429
       ? !LIMITS_OF_THE_PLAN.includes(error.code)
-      : call.repeatable && (error.code === 'connection_failed' || error.code === 'timeout' || (error.status !== undefined && error.status >= 500));
+      : call.repeatable && error.code !== 'unexpected_redirect' && mayHaveBeenDone(error);
 
   if (!isRetried || (error.retryAfter ?? 0) > LONGEST_WAIT) {
     return undefined;
