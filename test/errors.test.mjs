@@ -70,6 +70,9 @@ test('fields that are no lists of texts do no harm', async (t) => {
   }
 });
 
+/** The mail of one inbox, listed as the other lists are. */
+const ofOneInbox = (messages) => ({ list: () => messages.list(ID), listAll: () => messages.listAll(ID) });
+
 test('an answer that is not one of the API\'s is an error, never an email that seems sent', async (t) => {
   for (const body of ['<h1>Welcome</h1>', '', 'null', '"ok"', '[]', '{}', '{"id":42}', '{"id":null}', '{"id":', '{"data":[]}']) {
     const api = await fakeApi(t, { status: 200, body });
@@ -86,6 +89,15 @@ test('an answer that is not one of the API\'s is an error, never an email that s
 
     assert.equal((await rejection(api.client({ maxRetries: 0 }).domains.list())).code, 'invalid_response', body);
     assert.equal((await rejection(api.client({ maxRetries: 0 }).emails.batch([EMAIL]))).code, 'invalid_response', body);
+  }
+
+  for (const list of [(client) => client.apiKeys, (client) => client.suppressions, (client) => client.templates, (client) => ofOneInbox(client.inboxes.messages)]) {
+    for (const body of ['{"data":[]}', '{"data":[],"has_more":null}', '{"data":[],"has_more":1}', '{"data":[],"has_more":"false"}', '{"has_more":false}']) {
+      const api = await fakeApi(t, { status: 200, body });
+
+      assert.equal((await rejection(list(api.client({ maxRetries: 0 })).list())).code, 'invalid_response', body);
+      assert.equal((await rejection(list(api.client({ maxRetries: 0 })).listAll().next())).code, 'invalid_response', body);
+    }
   }
 
   const replay = await fakeApi(t, { status: 200, body: '[]' });

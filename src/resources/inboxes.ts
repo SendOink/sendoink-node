@@ -83,7 +83,7 @@ export class InboxMessages {
 
   /** Lists an inbox's mail, newest first, a page at a time. */
   async list(inboxId: string, page?: Omit<PageQuery, 'before'>, options?: RequestOptions): Promise<Page<ReceivedMessage>> {
-    return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages` + query(page, ['limit', 'after']), answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages` + query(page, ['limit', 'after']), answer: 'page', repeatable: true }, options);
   }
 
   /** Every email of an inbox, page after page. */

@@ -27,7 +27,7 @@ export class Suppressions {
 
   /** Lists the addresses, newest first, a page at a time. */
   async list(page?: SuppressionQuery, options?: RequestOptions): Promise<Page<Suppression>> {
-    return this.#transport.request({ method: 'GET', path: `/suppressions${query(page, [...PAGE, 'origin'])}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/suppressions${query(page, [...PAGE, 'origin'])}`, answer: 'page', repeatable: true }, options);
   }
 
   /** Every address, page after page. */

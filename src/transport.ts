@@ -42,8 +42,8 @@ export interface Call {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
-  /** What the answer has to have in it: an id, a list, any object, or bytes. */
-  answer: 'id' | 'list' | 'object' | 'bytes';
+  /** What the answer has to have in it: an id, a list, a list that says whether there is more of it, any object, or bytes. */
+  answer: 'id' | 'list' | 'page' | 'object' | 'bytes';
   /** Whether doing it twice does no more than doing it once. Only then is it tried again when nobody knows if it was done. */
   repeatable: boolean;
 }
@@ -63,6 +63,20 @@ const LONGEST_WAIT = 30;
 const LIMITS_OF_THE_PLAN = ['daily_quota_exceeded', 'monthly_quota_exceeded', 'plan_limit_reached'];
 
 const LONGEST_TIMER = 2 ** 31 - 1;
+
+/** A page that does not say whether there is another is none: the rest of the list would be lost in silence. */
+function hasWhatItNeeds(answer: Record<string, unknown>, needs: Call['answer']): boolean {
+  switch (needs) {
+    case 'id':
+      return typeof answer.id === 'string';
+    case 'list':
+      return Array.isArray(answer.data);
+    case 'page':
+      return Array.isArray(answer.data) && typeof answer.has_more === 'boolean';
+    default:
+      return true;
+  }
+}
 
 /**
  * Sends the requests, and tries again those that may be.
@@ -218,7 +232,7 @@ export class Transport {
 
     const answer = parse(bytes);
 
-    if (!isObject(answer) || (call.answer === 'id' && typeof answer.id !== 'string') || (call.answer === 'list' && !Array.isArray(answer.data))) {
+    if (!isObject(answer) || !hasWhatItNeeds(answer, call.answer)) {
       throw new SendOinkError('invalid_response', `The answer (status ${response.status}) is not one of the API's. Check baseUrl, and any proxy on the way.`, {
         status: response.status,
       });

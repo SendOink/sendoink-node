@@ -41,7 +41,7 @@ export class ApiKeys {
 
   /** Lists the active keys, newest first, a page at a time. Never the keys themselves. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<ApiKey>> {
-    return this.#transport.request({ method: 'GET', path: `/api-keys${query(page, PAGE)}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/api-keys${query(page, PAGE)}`, answer: 'page', repeatable: true }, options);
   }
 
   /** Every active key, page after page: `for await (const key of sendoink.apiKeys.listAll())`. */

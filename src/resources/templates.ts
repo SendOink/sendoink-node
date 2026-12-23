@@ -71,7 +71,7 @@ export class Templates {
 
   /** Lists the templates, newest first, a page at a time, without what they say. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<Template>> {
-    return this.#transport.request({ method: 'GET', path: `/templates${query(page, PAGE)}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/templates${query(page, PAGE)}`, answer: 'page', repeatable: true }, options);
   }
 
   /** Every template, page after page. */
