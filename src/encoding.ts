@@ -79,7 +79,7 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
   const bytes = bytesOf(value);
 
   if (bytes !== undefined) {
-    if (/^(?:.+\.)?attachments\.\d+\.content$/.test(path)) {
+    if (isAttachment(path)) {
       return base64(bytes);
     }
 
@@ -103,21 +103,36 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
     return written(text, path, around);
   }
 
+  const tag = tagOf(value);
+
+  // In a box, as the html`...` of Hono is a text: JSON writes what is in it.
+  if (tag === 'String' || tag === 'Number' || tag === 'Boolean') {
+    return written(tag === 'String' ? String(value) : value.valueOf(), path, around);
+  }
+
   const at = (place: string | number) => (path === '' ? String(place) : `${path}.${place}`);
 
   if (Array.isArray(value)) {
     return Array.from(value, (item, index) => written(item, at(index), around));
   }
 
-  if (!isPlain(value)) {
+  if (tag === 'Promise') {
+    throw refused(`${name} is a promise: await it first.`);
+  }
+
+  const lost = isPlain(value) ? undefined : lostOf(value);
+
+  if (lost !== undefined) {
     throw refused(
-      typeOf(value) === 'Promise'
-        ? `${name} is a promise: await it first.`
-        : `${name} is of the type ${typeOf(value)}, and what it holds would be lost. Give a plain object, a list or a text made from it.`,
+      `${name} is of the type ${typeOf(value)}, and what it holds would be lost${lost}. ${isAttachment(path) ? 'Give its bytes: new Uint8Array(await file.arrayBuffer()).' : 'Give a plain object, a list or a text made from it.'}`,
     );
   }
 
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, written(item, at(field), around)]));
+}
+
+function isAttachment(path: string): boolean {
+  return /^(?:.+\.)?attachments\.\d+\.content$/.test(path);
 }
 
 /**
@@ -130,8 +145,38 @@ function isPlain(value: object): boolean {
   return prototype === null || Object.getPrototypeOf(prototype) === null;
 }
 
+/**
+ * What JSON would pass over in an object of a class, as the end of a sentence; undefined when it would write it whole.
+ *
+ * JSON writes the fields an object has of its own, so a row of a database or a form's object is whole. What a Map, a Blob or
+ * an Error holds is no field, and an object with none has nothing to show for itself. Nor does JSON look at what comes from
+ * the class, a getter above all, by which a class shows what it keeps in private: an email whose scheduled_at is one would
+ * go out at once. A private field that no getter shows cannot be seen from here, and is private on purpose.
+ */
+function lostOf(value: object): string | undefined {
+  if (tagOf(value) !== 'Object' || Object.keys(value).length === 0) {
+    return '';
+  }
+
+  for (let from = Object.getPrototypeOf(value) as object; Object.getPrototypeOf(from) !== null; from = Object.getPrototypeOf(from) as object) {
+    for (const [name, inherited] of Object.entries(Object.getOwnPropertyDescriptors(from))) {
+      const isSeen = inherited.get !== undefined || (inherited.enumerable === true && typeof inherited.value !== 'function');
+
+      if (isSeen && !Object.prototype.propertyIsEnumerable.call(value, name)) {
+        return `: ${name}`;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function tagOf(value: object): string {
+  return Object.prototype.toString.call(value).slice('[object '.length, -1);
+}
+
 function typeOf(value: object): string {
-  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1);
+  const tag = tagOf(value);
 
   return tag === 'Object' && typeof value.constructor === 'function' && value.constructor.name !== '' ? value.constructor.name : tag;
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { base64 } from '../dist/esm/encoding.js';
 import { VERSION } from '../dist/esm/version.js';
@@ -297,6 +298,24 @@ test('what JSON would change or lose in silence is refused before anything is se
       return this.#name;
     }
   }
+  class Sealed {
+    #name = 'Leo';
+    greet() {
+      return `Hi, ${this.#name}`;
+    }
+  }
+  class Order {
+    total = 10;
+    get currency() {
+      return 'usd';
+    }
+  }
+  class LargeOrder extends Order {
+    note = 'x';
+  }
+  class Failure extends Error {
+    code = 'E1';
+  }
   const form = new FormData();
   form.set('a', 'b');
 
@@ -319,10 +338,22 @@ test('what JSON would change or lose in silence is refused before anything is se
     [{ headers: form }, /^headers is of the type FormData/],
     [{ to: new Set(['leo@example.com']) }, /^to is of the type Set/],
     [{ to: ['ana@example.com', new Set(['leo@example.com'])] }, /^to\.1 is of the type Set/],
-    [{ attachments: [{ filename: 'a', content: new Blob(['a']) }] }, /^attachments\.0\.content is of the type Blob/],
-    [{ attachments: [{ filename: 'a', content: new Response('a').body }] }, /^attachments\.0\.content is of the type ReadableStream/],
+    // A text made from a PDF is no longer a PDF.
+    [{ attachments: [{ filename: 'a', content: new Blob(['a']) }] }, /^attachments\.0\.content is of the type Blob.* lost\. Give its bytes: new Uint8Array\(await file\.arrayBuffer\(\)\)\.$/],
+    [{ attachments: [{ filename: 'a', content: new File(['a'], 'a.pdf') }] }, /^attachments\.0\.content is of the type File.*Give its bytes/],
+    [{ attachments: [{ filename: 'a', content: new Response('a').body }] }, /^attachments\.0\.content is of the type ReadableStream.*Give its bytes/],
+    [{ attachments: [{ filename: 'a', content: Readable.from(['a']) }] }, /^attachments\.0\.content is of the type Readable.*Give its bytes/],
+    [{ html: new Blob(['a']) }, /^html is of the type Blob.*a text made from it\.$/],
     [{ template: { id: ID, variables: { NAME: new Greeting() } } }, /^template\.variables\.NAME is of the type Greeting/],
     [{ template: { id: ID, variables: { NAME: new Error('x') } } }, /^template\.variables\.NAME is of the type Error/],
+    [{ template: { id: ID, variables: new Sealed() } }, /^template\.variables is of the type Sealed, and what it holds would be lost\. /],
+    // With a field of its own to show, and the rest where JSON does not look.
+    [{ template: { id: ID, variables: new Failure('x') } }, /^template\.variables is of the type Error/],
+    [{ template: { id: ID, variables: new Order() } }, /^template\.variables is of the type Order.*lost: currency/],
+    [{ template: { id: ID, variables: new LargeOrder() } }, /^template\.variables is of the type LargeOrder.*lost: currency/],
+    [{ template: { id: ID, variables: Object.create({ TOTAL: 10 }, { NAME: { value: 'Leo', enumerable: true } }) } }, /^template\.variables is of the type Object.*lost: TOTAL/],
+    [{ headers: Object.assign(new Map(entries), { 'X-A': 'a' }) }, /^headers is of the type Map/],
+    [{ template: { id: ID, variables: { TOTAL: new Number(NaN) } } }, /^template\.variables\.TOTAL is NaN/],
     [{ template: { id: ID, variables: { NAME: /x/ } } }, /^template\.variables\.NAME is of the type RegExp/],
     // What React's own renderers give, when nobody waited for them.
     [{ html: Promise.resolve('<p>Hi</p>') }, /^html is a promise.*await/],
@@ -372,6 +403,47 @@ test('what JSON writes well goes as it would by itself', async (t) => {
 
   assert.equal(api.requests[0].body, JSON.stringify(email));
   assert.match(api.requests[0].body, /"scheduled_at":"2027-01-01T00:00:00Z","template":\{"list":\["a",\{"b":null\}\]\},"url":"https:\/\/acme.com\/a","zero":0,/);
+});
+
+test('an object of a class goes with all of its fields, as from a framework or a database', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID } });
+  class Base {
+    from = EMAIL.from;
+    #seen = 0;
+    seen() {
+      return ++this.#seen;
+    }
+    set note(text) {
+      this.#seen = text.length;
+    }
+  }
+  class Email extends Base {
+    to = [EMAIL.to];
+    subject = 'Hi';
+    template = { id: ID, variables: Object.assign(new Row(), { NAME: 'Leo' }) };
+  }
+  // As older code writes a class: a for...in would see its method, and a value that each row has of its own.
+  function Row() {}
+  Row.prototype.save = function () {};
+  Row.prototype.NAME = 'you';
+  const email = new Email();
+
+  await api.client().emails.send(email);
+
+  assert.equal(api.requests[0].body, JSON.stringify(email));
+  assert.deepEqual(JSON.parse(api.requests[0].body), { from: EMAIL.from, to: [EMAIL.to], subject: 'Hi', template: { id: ID, variables: { NAME: 'Leo' } } });
+});
+
+test('a text, a number or a yes in a box is what it holds, as the html`` of Hono gives', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID } });
+  const html = Object.assign(new String('<p>Hi</p>'), { isEscaped: true });
+  class Escaped extends String {}
+  const email = { ...EMAIL, html, text: new Escaped('Hi'), template: { variables: { TOTAL: new Number(10), PAID: new Boolean(false) } }, attachments: [{ filename: 'a', content: new String('YQ==') }] };
+
+  await api.client().emails.send(email);
+
+  assert.equal(api.requests[0].body, JSON.stringify(email));
+  assert.match(api.requests[0].body, /"html":"<p>Hi<\/p>","text":"Hi","template":\{"variables":\{"TOTAL":10,"PAID":false\}\},"attachments":\[\{"filename":"a","content":"YQ=="\}\]/);
 });
 
 test('an idempotency key in the wrong place is refused, saying where it goes', async (t) => {
