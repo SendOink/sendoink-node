@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { base64 } from '../dist/esm/encoding.js';
 import { VERSION } from '../dist/esm/version.js';
-import { EMAIL, fakeApi, ID, KEY, rejection } from './fake-api.mjs';
+import { EMAIL, fakeApi, ID, KEY, refusal, rejection } from './fake-api.mjs';
 
 const OTHER = '019b4f0a-7c1e-7d3a-9f52-ffffffffffff';
 const template = { name: 'Receipt', html: '<p>{{NAME}}</p>', variables: [{ key: 'NAME', type: 'string', fallback_value: 'you' }] };
@@ -251,6 +252,29 @@ test('dates are sent as the API reads them', async (t) => {
     api.requests.map(({ body }) => JSON.parse(body).scheduled_at),
     ['2026-12-24T12:00:00.500Z', '2026-12-24T12:00:00.500Z'],
   );
+});
+
+test('bytes become the same base64 with a Buffer and without one', (t) => {
+  const { Buffer } = globalThis;
+  t.after(() => {
+    globalThis.Buffer = Buffer;
+  });
+  const bytes = Uint8Array.from({ length: 40_000 }, (_, index) => (index * 31 + (index >> 8)) % 256);
+
+  for (const length of [0, 1, 2, 3, 4, 8191, 8192, 8193, 16_384, 40_000]) {
+    for (const start of [0, 1, 7]) {
+      const part = bytes.subarray(start, length);
+      const expected = Buffer.from(part).toString('base64');
+      let asked = 0;
+
+      globalThis.Buffer = { from: (...args) => (asked++, Buffer.from(...args)) };
+      assert.equal(base64(part), expected, `with, ${start} to ${length}`);
+      assert.equal(asked, 1, 'a loop over a file of 20 MB holds the process for half a second');
+
+      globalThis.Buffer = undefined;
+      assert.equal(base64(part), expected, `without, ${start} to ${length}`);
+    }
+  }
 });
 
 test('what JSON would change in silence is refused before anything is sent', async (t) => {

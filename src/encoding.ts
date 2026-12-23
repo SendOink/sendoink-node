@@ -81,7 +81,14 @@ export function bytesOf(value: unknown): Uint8Array | undefined {
   return Object.prototype.toString.call(value) === '[object ArrayBuffer]' ? new Uint8Array(value as ArrayBuffer) : undefined;
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
+  const { Buffer } = globalThis as { Buffer?: { from(memory: ArrayBufferLike, start: number, length: number): { toString(encoding: 'base64'): string } } };
+
+  // Where there is one, a hundred times faster: the loop below holds the process for half a second with 20 MB.
+  if (typeof Buffer?.from === 'function') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+
   let binary = '';
 
   // A piece at a time: a call takes only so many arguments.
