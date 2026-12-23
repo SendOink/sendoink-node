@@ -20,6 +20,7 @@ function setKeyInEnvironment(t, value) {
 }
 
 const misconfigured = (message) => ({ name: 'SendOinkError', code: 'invalid_configuration', ...(message && { message }) });
+const refused = (message) => ({ name: 'SendOinkError', code: 'invalid_request', message });
 
 test('the key goes as a Bearer token, without the line break a file ends with', async (t) => {
   const api = await fakeApi(t, { body: { id: ID } });
@@ -131,18 +132,39 @@ test('timeouts, retries and a fetch that make no sense are refused, for the clie
 
   for (const timeout of [0, 0.5, -1, NaN, Infinity, 2 ** 31, '1000', null]) {
     assert.throws(() => new SendOink(KEY, { timeout }), misconfigured(/timeout is/), String(timeout));
-    await assert.rejects(api.client().domains.list({ timeout }), misconfigured(/timeout is/), String(timeout));
+    await assert.rejects(api.client().domains.list({ timeout }), refused(/timeout is/), String(timeout));
   }
 
   for (const maxRetries of [-1, 11, 1.5, NaN, Infinity, '2', null]) {
     assert.throws(() => new SendOink(KEY, { maxRetries }), misconfigured(/maxRetries is/), String(maxRetries));
-    await assert.rejects(api.client().domains.list({ maxRetries }), misconfigured(/maxRetries is/), String(maxRetries));
+    await assert.rejects(api.client().domains.list({ maxRetries }), refused(/maxRetries is/), String(maxRetries));
   }
 
   assert.throws(() => new SendOink(KEY, { fetch: 'https://proxy' }), misconfigured(/fetch is/));
   assert.ok(new SendOink(KEY, { timeout: 1, maxRetries: 0 }));
   assert.ok(new SendOink(KEY, { timeout: 2 ** 31 - 1, maxRetries: 10 }));
   assert.equal(api.requests.length, 0);
+});
+
+test('an option the client does not know is refused, and what it holds is not repeated', () => {
+  for (const [options, message] of [
+    [{ baseURL: 'https://hunter2.example' }, /^baseURL is not an option.*baseUrl, timeout, maxRetries, fetch and dangerouslyAllowBrowser/],
+    [{ apiKey: KEY }, /^apiKey is not an option.*The API key comes first/],
+    [{ idempotencyKey: 'hunter2' }, /^idempotencyKey is not an option/],
+    [Object.create({ retries: 'hunter2' }), /^retries is not an option/],
+    ['hunter2', /^The options are an object/],
+    [[], /^The options are an object/],
+    [42, /^The options are an object/],
+  ]) {
+    assert.throws(
+      () => new SendOink(KEY, options),
+      (error) => error.code === 'invalid_configuration' && message.test(error.message) && !inspect(error).includes('hunter2') && !inspect(error).includes(KEY),
+      String(message),
+    );
+  }
+
+  assert.ok(new SendOink(KEY, null));
+  assert.ok(new SendOink(KEY, { retries: undefined }));
 });
 
 test('a browser is refused, saying why, unless told that it is meant', (t) => {

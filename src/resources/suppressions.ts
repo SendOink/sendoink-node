@@ -1,5 +1,5 @@
 import { path, query } from '../encoding.js';
-import { everyItem, type Page, type PageQuery } from '../pages.js';
+import { everyItem, PAGE, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 
 export type SuppressionOrigin = 'bounce' | 'complaint' | 'manual' | 'unsubscribe';
@@ -27,12 +27,12 @@ export class Suppressions {
 
   /** Lists the addresses, newest first, a page at a time. */
   async list(page?: SuppressionQuery, options?: RequestOptions): Promise<Page<Suppression>> {
-    return this.#transport.request({ method: 'GET', path: `/suppressions${query(page)}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/suppressions${query(page, [...PAGE, 'origin'])}`, answer: 'list', repeatable: true }, options);
   }
 
   /** Every address, page after page. */
-  listAll(page: Omit<SuppressionQuery, 'before'> = {}, options?: RequestOptions): AsyncGenerator<Suppression, void, undefined> {
-    return everyItem(page.after, (after) => this.list({ ...page, after }, options));
+  listAll(page?: Omit<SuppressionQuery, 'before'>, options?: RequestOptions): AsyncGenerator<Suppression, void, undefined> {
+    return everyItem(page, (query) => this.list(query, options));
   }
 
   /** Adds an address. One already there answers as it is. */

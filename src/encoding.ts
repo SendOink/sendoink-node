@@ -1,4 +1,5 @@
 import { refused, SendOinkError } from './errors.js';
+import { known } from './given.js';
 
 /**
  * A path with each value in it encoded, so that an id can only be an id. `..` is refused: encoded it is still `..`, and
@@ -28,8 +29,14 @@ function segment(value: unknown): string {
 /**
  * The parameters of a list that were given a value.
  */
-export function query(parameters: object = {}): string {
-  const given = Object.entries(parameters).filter(([, value]) => value !== undefined && value !== null);
+export function query(parameters: unknown, names: readonly string[]): string {
+  const given = Object.entries(
+    known(parameters, names, refused, {
+      all: 'The parameters of a list',
+      one: 'a parameter of this list',
+      hint: 'Options such as timeout go in the argument after them.',
+    }),
+  ).filter(([, value]) => value !== undefined && value !== null);
 
   return given.length === 0 ? '' : `?${new URLSearchParams(given.map(([name, value]) => [name, String(value)]))}`;
 }

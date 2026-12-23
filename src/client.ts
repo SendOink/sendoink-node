@@ -1,4 +1,5 @@
 import { misconfigured } from './errors.js';
+import { known } from './given.js';
 import { ApiKeys } from './resources/api-keys.js';
 import { Domains } from './resources/domains.js';
 import { Emails } from './resources/emails.js';
@@ -35,23 +36,29 @@ export class SendOink {
   readonly templates: Templates;
   readonly inboxes: Inboxes;
 
-  constructor(apiKey?: string, options: SendOinkOptions = {}) {
-    if (isBrowser() && options.dangerouslyAllowBrowser !== true) {
+  constructor(apiKey?: string, options?: SendOinkOptions) {
+    const { baseUrl, timeout, maxRetries, fetch, dangerouslyAllowBrowser } = known(options, ['baseUrl', 'timeout', 'maxRetries', 'fetch', 'dangerouslyAllowBrowser'], misconfigured, {
+      all: 'The options',
+      one: 'an option of SendOink',
+      hint: 'The API key comes first, before them.',
+    });
+
+    if (isBrowser() && dangerouslyAllowBrowser !== true) {
       throw misconfigured(
         'SendOink does not run in a browser: whoever opens the page could read your API key, and send email as you. Call it from your server. If the page is yours alone, set dangerouslyAllowBrowser to true.',
       );
     }
 
-    if (options.fetch !== undefined && typeof options.fetch !== 'function') {
+    if (fetch !== undefined && typeof fetch !== 'function') {
       throw misconfigured("fetch is a function that takes what the runtime's own fetch takes.");
     }
 
     const transport = new Transport({
       apiKey: keyOf(apiKey ?? keyInTheEnvironment()),
-      baseUrl: baseUrlOf(options.baseUrl ?? 'https://api.sendoink.com'),
-      timeout: timeoutOf(options.timeout) ?? 30_000,
-      maxRetries: maxRetriesOf(options.maxRetries) ?? 2,
-      fetch: options.fetch,
+      baseUrl: baseUrlOf(baseUrl ?? 'https://api.sendoink.com'),
+      timeout: timeoutOf(timeout) ?? 30_000,
+      maxRetries: maxRetriesOf(maxRetries) ?? 2,
+      fetch: fetch as FetchLike | undefined,
     });
 
     this.emails = new Emails(transport);

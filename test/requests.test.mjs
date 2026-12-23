@@ -374,12 +374,152 @@ test('what JSON writes well goes as it would by itself', async (t) => {
   assert.match(api.requests[0].body, /"scheduled_at":"2027-01-01T00:00:00Z","template":\{"list":\["a",\{"b":null\}\]\},"url":"https:\/\/acme.com\/a","zero":0,/);
 });
 
+test('an idempotency key in the wrong place is refused, saying where it goes', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [] } });
+  const { emails, inboxes } = api.client();
+
+  for (const wrong of [{ idempotencyKey: 'order-1' }, { idempotency_key: 'order-1' }, { 'Idempotency-Key': 'order-1' }, { headers: { 'Idempotency-Key': 'order-1' } }, { headers: { 'resend-idempotency-key': 'order-1' } }]) {
+    const what = JSON.stringify(wrong);
+
+    for (const [call, right] of [
+      [() => emails.send({ ...EMAIL, ...wrong }), /emails\.send\(email, \{ idempotencyKey \}\)/],
+      [() => emails.batch([EMAIL, { ...EMAIL, ...wrong }]), /emails\.batch\(emails, \{ idempotencyKey \}\)/],
+      [() => inboxes.messages.reply(ID, OTHER, { text: 'Hi', ...wrong }), /reply\(inboxId, messageId, reply, \{ idempotencyKey \}\)/],
+    ]) {
+      const error = await rejection(call());
+
+      assert.equal(error.code, 'invalid_request', what);
+      assert.match(error.message, right, what);
+      assert.ok(!error.message.includes('order-1'));
+    }
+  }
+
+  assert.equal(api.requests.length, 0);
+
+  await emails.send({ ...EMAIL, idempotencyKey: undefined, headers: { 'X-Entity-Ref-ID': 'idempotency-key' } });
+  assert.equal(api.requests.length, 1);
+});
+
+test('an option that no method knows is refused by every one of them', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
+  const client = api.client();
+  // Those whose last argument before the options may be left out.
+  const missing = { 'apiKeys.list': 1, 'suppressions.list': 1, 'templates.list': 1, 'webhooks.replay': 2, 'inboxes.create': 1, 'inboxes.messages.list': 2 };
+
+  for (const [name, [given]] of Object.entries(CALLS)) {
+    const args = [...given, ...Array(Math.max(0, (missing[name] ?? 0) - given.length)).fill(undefined)];
+
+    for (const wrong of [{ idempotency_key: 'order-1' }, { idempotencykey: 'order-1' }, { retries: 3 }, { headers: {} }, { limit: 5 }, { scheduled_at: 'in 1 hour' }]) {
+      const error = await rejection(method(client, name)(...args, wrong));
+
+      assert.equal(error.code, 'invalid_request', `${name} ${JSON.stringify(wrong)}`);
+      assert.ok(error.message.startsWith(`${Object.keys(wrong)[0]} is not an option`), error.message);
+      assert.match(error.message, SENDS.includes(name) ? /timeout, maxRetries, signal and idempotencyKey/ : /timeout, maxRetries and signal/);
+      assert.ok(!error.message.includes('order-1'));
+    }
+
+    if (!SENDS.includes(name)) {
+      assert.match((await rejection(method(client, name)(...args, { idempotencyKey: 'order-1' }))).message, /^idempotencyKey is not an option/, name);
+    }
+
+    for (const wrong of ['order-1', 42, true, [], () => {}]) {
+      assert.match((await rejection(method(client, name)(...args, wrong))).message, /^The options are an object/, `${name} ${String(wrong)}`);
+    }
+  }
+
+  assert.equal(api.requests.length, 0);
+});
+
+test('a signal that is not one is refused, and never taken for a call that cannot be ended', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID } });
+
+  for (const signal of ['now', 5000, true, {}, new AbortController()]) {
+    const error = await rejection(api.client().emails.get(ID, { signal }));
+
+    assert.deepEqual([error.name, error.code], ['SendOinkError', 'invalid_request'], String(signal));
+    assert.match(error.message, /^signal is an AbortSignal/);
+  }
+
+  assert.equal(api.requests.length, 0);
+
+  // fetch takes a null for none, and so do people.
+  assert.equal((await api.client().emails.get(ID, { signal: null })).id, ID);
+});
+
+test('null and undefined, where something may be left out, are nothing given', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
+  const client = api.client();
+
+  for (const nothing of [null, undefined]) {
+    await client.apiKeys.list(nothing, nothing);
+    await client.inboxes.messages.list(ID, nothing, nothing);
+    await client.inboxes.create(nothing, nothing);
+    await client.webhooks.replay(ID, nothing, nothing);
+    await client.emails.send(EMAIL, nothing);
+    await client.domains.list(nothing);
+    await client.domains.list({ timeout: undefined, maxRetries: undefined, signal: undefined, whatever: undefined });
+
+    for (const resource of [client.apiKeys, client.suppressions, client.templates]) {
+      for await (const item of resource.listAll(nothing, nothing)) assert.fail(item);
+    }
+    for await (const item of client.inboxes.messages.listAll(ID, nothing, nothing)) assert.fail(item);
+  }
+
+  const asked = api.requests.map(({ url, body }) => `${url} ${body}`);
+  assert.equal(asked.length, 22);
+  assert.deepEqual(asked.slice(0, 11), asked.slice(11));
+  assert.deepEqual(asked.slice(0, 7), ['/api-keys ', `/inboxes/${ID}/messages `, '/inboxes {}', `/webhooks/${ID}/replay {}`, `/emails ${JSON.stringify(EMAIL)}`, '/domains ', '/domains ']);
+});
+
+test('an email that is nothing, or no object, is refused before anything is sent', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [] } });
+  const { emails, inboxes } = api.client();
+
+  for (const wrong of [null, undefined, 'Hi', 42, [EMAIL], () => EMAIL]) {
+    for (const call of [() => emails.send(wrong), () => emails.batch([wrong]), () => inboxes.messages.reply(ID, OTHER, wrong)]) {
+      assert.match((await rejection(call())).message, /^Expected an email/, String(wrong));
+    }
+  }
+
+  for (const wrong of [null, undefined, EMAIL, { emails: [EMAIL] }, new Set([EMAIL])]) {
+    assert.match((await rejection(emails.batch(wrong))).message, /^Expected a list of emails/);
+  }
+
+  assert.equal(api.requests.length, 0);
+});
+
+test('a parameter that a list does not have is refused, or the list would be another one', async (t) => {
+  const api = await fakeApi(t, { body: { data: [], has_more: false } });
+  const { apiKeys, suppressions, inboxes } = api.client();
+
+  for (const [call, message] of [
+    [() => suppressions.list({ orgin: 'bounce' }), /^orgin is not a parameter of this list.*limit, after, before and origin/],
+    [() => suppressions.list({ timeout: 5000 }), /^timeout is not a parameter of this list/],
+    [() => apiKeys.list({ origin: 'bounce' }), /^origin is not a parameter of this list.*limit, after and before/],
+    // The API passes over it, and the first page would come back for ever.
+    [() => inboxes.messages.list(ID, { before: ID }), /^before is not a parameter of this list.*limit and after/],
+    [() => suppressions.list('bounce'), /^The parameters of a list are an object/],
+    [() => suppressions.listAll({ orgin: 'bounce' }).next(), /^orgin is not a parameter/],
+    [() => suppressions.listAll({ before: ID }).next(), /^before is not a parameter/],
+    [() => suppressions.listAll('bounce').next(), /^The parameters of a list are an object/],
+    [() => inboxes.messages.listAll(ID, {}, { retries: 1 }).next(), /^retries is not an option/],
+  ]) {
+    const error = await rejection(call());
+
+    assert.equal(error.code, 'invalid_request', String(call));
+    assert.match(error.message, message);
+  }
+
+  assert.equal(api.requests.length, 0);
+});
+
 test('a React component is refused, since the API would pass over it and nobody would hear', async (t) => {
   const api = await fakeApi(t, { body: { id: ID, data: [] } });
   const { emails } = api.client();
 
   assert.match((await rejection(emails.send({ ...EMAIL, react: {} }))).message, /Render the component to HTML/);
-  assert.equal((await rejection(emails.batch([EMAIL, { ...EMAIL, react: null }]))).code, 'invalid_request');
+  assert.match((await rejection(emails.batch([EMAIL, { ...EMAIL, react: null }]))).message, /Render the component to HTML/);
+  assert.match((await rejection(api.client().inboxes.messages.reply(ID, OTHER, { text: 'Hi', react: {} }))).message, /Render the component to HTML/);
   assert.equal(api.requests.length, 0);
 
   await emails.send({ ...EMAIL, react: undefined });

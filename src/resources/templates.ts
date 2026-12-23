@@ -1,5 +1,5 @@
 import { path, query } from '../encoding.js';
-import { everyItem, type Page, type PageQuery } from '../pages.js';
+import { everyItem, PAGE, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 import type { Addresses } from './emails.js';
 
@@ -71,12 +71,12 @@ export class Templates {
 
   /** Lists the templates, newest first, a page at a time, without what they say. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<Template>> {
-    return this.#transport.request({ method: 'GET', path: `/templates${query(page)}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/templates${query(page, PAGE)}`, answer: 'list', repeatable: true }, options);
   }
 
   /** Every template, page after page. */
-  listAll(page: Omit<PageQuery, 'before'> = {}, options?: RequestOptions): AsyncGenerator<Template, void, undefined> {
-    return everyItem(page.after, (after) => this.list({ ...page, after }, options));
+  listAll(page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<Template, void, undefined> {
+    return everyItem(page, (query) => this.list(query, options));
   }
 
   /** Makes a template, as a draft: publish it before you send with it. */

@@ -1,5 +1,6 @@
 import { json } from './encoding.js';
 import { misconfigured, refused, SendOinkError } from './errors.js';
+import { known, objectOrNothing } from './given.js';
 import { VERSION } from './version.js';
 
 /**
@@ -43,9 +44,15 @@ export interface Call {
   answer: 'id' | 'list' | 'object' | 'bytes';
   /** Whether doing it twice does no more than doing it once. Only then is it tried again when nobody knows if it was done. */
   repeatable: boolean;
-  /** Whether it sends email, and so carries an Idempotency-Key. */
-  sends?: boolean;
 }
+
+const OPTIONS = ['timeout', 'maxRetries', 'signal'];
+
+const ABOUT_OPTIONS = {
+  all: 'The options',
+  one: 'an option of this call',
+  hint: 'They are the last argument, in camelCase. What the API is to read goes in an argument before them.',
+};
 
 /** The longest wait between two tries. When the API asks for more, the error says how much, and the caller decides. */
 const LONGEST_WAIT = 30;
@@ -75,10 +82,30 @@ export class Transport {
     this.#fetch = settings.fetch ?? ((url, init) => globalThis.fetch(url, init));
   }
 
-  async request<T>(call: Call, options: SendOptions = {}): Promise<T> {
-    const timeout = timeoutOf(options.timeout) ?? this.#timeout;
-    const maxRetries = maxRetriesOf(options.maxRetries) ?? this.#maxRetries;
-    const idempotencyKey = call.sends ? idempotencyKeyOf(options.idempotencyKey) : undefined;
+  async request<T>(call: Call, options?: RequestOptions): Promise<T> {
+    return this.#run<T>(call, known(options, OPTIONS, refused, ABOUT_OPTIONS));
+  }
+
+  /**
+   * Sends email, with an Idempotency-Key that is the same in all of its tries. The call is built once the key is known, so
+   * that every error has the key, also one of an email refused before it left.
+   */
+  async send<T>(build: () => Pick<Call, 'path' | 'body' | 'answer'>, options?: SendOptions): Promise<T> {
+    const idempotencyKey = idempotencyKeyOf(objectOrNothing(options, refused, ABOUT_OPTIONS.all).idempotencyKey);
+
+    try {
+      const given = known(options, [...OPTIONS, 'idempotencyKey'], refused, ABOUT_OPTIONS);
+
+      return await this.#run<T>({ ...build(), method: 'POST', repeatable: true }, given, idempotencyKey);
+    } catch (error) {
+      throw error instanceof SendOinkError ? Object.assign(error, { idempotencyKey }) : error;
+    }
+  }
+
+  async #run<T>(call: Call, options: RequestOptions, idempotencyKey?: string): Promise<T> {
+    const timeout = timeoutOf(options.timeout, refused) ?? this.#timeout;
+    const maxRetries = maxRetriesOf(options.maxRetries, refused) ?? this.#maxRetries;
+    const signal = signalOf(options.signal);
     const url = this.#baseUrl + call.path;
     // Built once: each try sends the same bytes with the same key.
     const init: RequestInit = { method: call.method, headers: this.#headers(call, idempotencyKey), redirect: 'manual' };
@@ -89,7 +116,7 @@ export class Transport {
 
     for (let tries = 1; ; tries++) {
       try {
-        return (await this.#try(call, url, init, timeout, options.signal, idempotencyKey)) as T;
+        return (await this.#try(call, url, init, timeout, signal)) as T;
       } catch (error) {
         const wait = error instanceof SendOinkError && tries <= maxRetries ? waitBefore(error, call, tries) : undefined;
 
@@ -97,7 +124,7 @@ export class Transport {
           throw error;
         }
 
-        await sleep(wait, options.signal);
+        await sleep(wait, signal);
       }
     }
   }
@@ -112,7 +139,7 @@ export class Transport {
     };
   }
 
-  async #try(call: Call, url: string, init: RequestInit, timeout: number, signal: AbortSignal | undefined, idempotencyKey: string | undefined): Promise<unknown> {
+  async #try(call: Call, url: string, init: RequestInit, timeout: number, signal: AbortSignal | undefined): Promise<unknown> {
     signal?.throwIfAborted();
 
     const send = this.#fetch;
@@ -123,7 +150,7 @@ export class Transport {
     // Raced, and not only given the signal: a fetch of the caller's may not listen to it.
     const cutShort = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new SendOinkError('timeout', `The API gave no whole answer in ${timeout} milliseconds.`, { idempotencyKey }));
+        reject(new SendOinkError('timeout', `The API gave no whole answer in ${timeout} milliseconds.`));
         controller.abort();
       }, timeout);
       abort = () => {
@@ -134,14 +161,14 @@ export class Transport {
     });
 
     try {
-      return await Promise.race([cutShort, this.#exchange(send, call, url, { ...init, signal: controller.signal }, idempotencyKey)]);
+      return await Promise.race([cutShort, this.#exchange(send, call, url, { ...init, signal: controller.signal })]);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort!);
     }
   }
 
-  async #exchange(send: FetchLike, call: Call, url: string, init: RequestInit, idempotencyKey: string | undefined): Promise<unknown> {
+  async #exchange(send: FetchLike, call: Call, url: string, init: RequestInit): Promise<unknown> {
     let response: Response;
     let bytes: Uint8Array;
 
@@ -149,18 +176,17 @@ export class Transport {
       response = await send(url, init);
       bytes = new Uint8Array(await response.arrayBuffer());
     } catch (error) {
-      throw new SendOinkError('connection_failed', `The API could not be reached, or stopped answering: ${this.#redact(reasonOf(error)).slice(0, 200)}.`, { idempotencyKey });
+      throw new SendOinkError('connection_failed', `The API could not be reached, or stopped answering: ${this.#redact(reasonOf(error)).slice(0, 200)}.`);
     }
 
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
       throw new SendOinkError('unexpected_redirect', 'The API answered with a redirect, which is not followed: your key would go to another address. Check baseUrl.', {
         status: response.status || undefined,
-        idempotencyKey,
       });
     }
 
     if (!response.ok) {
-      throw this.#errorOf(response, bytes, idempotencyKey);
+      throw this.#errorOf(response, bytes);
     }
 
     if (call.answer === 'bytes') {
@@ -172,7 +198,6 @@ export class Transport {
     if (!isObject(answer) || (call.answer === 'id' && typeof answer.id !== 'string') || (call.answer === 'list' && !Array.isArray(answer.data))) {
       throw new SendOinkError('invalid_response', `The answer (status ${response.status}) is not one of the API's. Check baseUrl, and any proxy on the way.`, {
         status: response.status,
-        idempotencyKey,
       });
     }
 
@@ -182,7 +207,7 @@ export class Transport {
   /**
    * What the API says of an error, or only its status when something else on the way answered.
    */
-  #errorOf(response: Response, bytes: Uint8Array, idempotencyKey: string | undefined): SendOinkError {
+  #errorOf(response: Response, bytes: Uint8Array): SendOinkError {
     const answer = parse(bytes);
     const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
     const code = typeof error.code === 'string' && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : 'http_error';
@@ -192,7 +217,6 @@ export class Transport {
       status: response.status,
       fields: this.#fieldsOf(error.fields),
       retryAfter: retryAfterOf(response.headers.get('retry-after')),
-      idempotencyKey,
     });
   }
 
@@ -271,20 +295,32 @@ function retryAfterOf(header: string | null): number | undefined {
   return Number.isNaN(seconds) ? undefined : Math.max(0, seconds);
 }
 
-export function timeoutOf(timeout: unknown): number | undefined {
+export function timeoutOf(timeout: unknown, refuse = misconfigured): number | undefined {
   if (timeout === undefined || (typeof timeout === 'number' && timeout >= 1 && timeout <= LONGEST_TIMER)) {
     return timeout;
   }
 
-  throw misconfigured(`timeout is a number of milliseconds, from 1 to ${LONGEST_TIMER}.`);
+  throw refuse(`timeout is a number of milliseconds, from 1 to ${LONGEST_TIMER}.`);
 }
 
-export function maxRetriesOf(maxRetries: unknown): number | undefined {
+export function maxRetriesOf(maxRetries: unknown, refuse = misconfigured): number | undefined {
   if (maxRetries === undefined || (Number.isInteger(maxRetries) && (maxRetries as number) >= 0 && (maxRetries as number) <= 10)) {
     return maxRetries as number | undefined;
   }
 
-  throw misconfigured('maxRetries is a whole number, from 0 to 10.');
+  throw refuse('maxRetries is a whole number, from 0 to 10.');
+}
+
+function signalOf(signal: unknown): AbortSignal | undefined {
+  if (signal === undefined || signal === null) {
+    return undefined;
+  }
+
+  if (typeof (signal as AbortSignal).throwIfAborted === 'function') {
+    return signal as AbortSignal;
+  }
+
+  throw refused('signal is an AbortSignal, such as the signal of an AbortController.');
 }
 
 function idempotencyKeyOf(given: unknown): string {

@@ -68,8 +68,8 @@ export class Webhooks {
   }
 
   /** Sends again what failed in the last 7 days, or since a time in them: up to 1,000 deliveries a call. */
-  async replay(id: string, from: { since?: Date | string } = {}, options?: RequestOptions): Promise<ReplayedDeliveries> {
-    return this.#transport.request({ method: 'POST', path: path`/webhooks/${id}/replay`, body: from, answer: 'object', repeatable: false }, options);
+  async replay(id: string, from?: { since?: Date | string }, options?: RequestOptions): Promise<ReplayedDeliveries> {
+    return this.#transport.request({ method: 'POST', path: path`/webhooks/${id}/replay`, body: from ?? {}, answer: 'object', repeatable: false }, options);
   }
 
   /** Gives the endpoint a new secret. The one before signs too, for 24 hours. */

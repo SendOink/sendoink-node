@@ -1,4 +1,4 @@
-import { SendOinkError } from './errors.js';
+import { refused, SendOinkError } from './errors.js';
 
 /** A list that comes all at once. */
 export interface List<Item> {
@@ -20,13 +20,22 @@ export interface PageQuery {
   before?: string;
 }
 
+/** The names of a PageQuery. */
+export const PAGE = ['limit', 'after', 'before'];
+
 /**
  * Every item of every page, asking for a page only once the one before it was read.
  */
-export async function* everyItem<Item extends { id: string }>(from: string | undefined, read: (after: string | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
-  for (let after = from; ; ) {
-    const page = await read(after);
+export async function* everyItem<Item extends { id: string }, Query extends Omit<PageQuery, 'before'>>(query: Query | undefined, read: (query: Query | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
+  if ((query as PageQuery | undefined)?.before !== undefined) {
+    throw refused('before is not a parameter of this list, which goes on to the end: start it with after.');
+  }
 
+  let after = query?.after;
+  // Asked for with what was given, whatever it is: list() is who judges it.
+  let page = await read(query);
+
+  for (;;) {
     yield* page.data;
 
     if (!page.has_more) {
@@ -41,5 +50,6 @@ export async function* everyItem<Item extends { id: string }>(from: string | und
     }
 
     after = last;
+    page = await read({ ...query!, after });
   }
 }

@@ -3,6 +3,11 @@ import { SendOink, verifyWebhook } from 'sendoink';
 
 const sendoink = new SendOink();
 const email = { from: 'a@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' };
+// Not written where they are given, so that no check of literals helps.
+const withKey = { ...email, idempotencyKey: 'order-1' };
+const withTheirKey = { ...email, idempotency_key: 'order-1' };
+const answer = { text: 'Hi', idempotencyKey: 'reply-1' };
+const drawn = { text: 'Hi', react: {} };
 
 // The options in the place of the key.
 // @ts-expect-error
@@ -46,6 +51,20 @@ sendoink.emails.batch({ emails: [email] });
 // @ts-expect-error
 sendoink.emails.send(email, { idempotency_key: 'order-1' });
 
+// The key in the email, where nothing would read it.
+// @ts-expect-error
+sendoink.emails.send(withKey);
+// @ts-expect-error
+sendoink.emails.send(withTheirKey);
+// @ts-expect-error
+sendoink.emails.batch([withKey]);
+// @ts-expect-error
+sendoink.emails.batch([withTheirKey]);
+// @ts-expect-error
+sendoink.inboxes.messages.reply('inbox', 'message', answer);
+// @ts-expect-error
+sendoink.inboxes.messages.reply('inbox', 'message', drawn);
+
 // A key for the calls that send, and only for them.
 // @ts-expect-error
 sendoink.domains.create({ name: 'acme.com' }, { idempotencyKey: 'x' });
@@ -70,6 +89,10 @@ export async function mistakes(body: { type: string }, headers: Headers): Promis
   await verifyWebhook(body, headers, 'whsec_...');
   // @ts-expect-error
   await verifyWebhook('', headers);
+
+  // Headers that are not a webhook's own.
+  // @ts-expect-error
+  await verifyWebhook('', { 'webhook-id': 1 }, 'whsec_...');
 
   // An event nobody waited for.
   // @ts-expect-error

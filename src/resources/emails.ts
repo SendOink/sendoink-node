@@ -1,5 +1,6 @@
 import { path } from '../encoding.js';
 import { refused } from '../errors.js';
+import { sendable, type Misplaced } from '../sendable.js';
 import type { RequestOptions, SendOptions, Transport } from '../transport.js';
 
 /** An address, or a list of them: `leo@example.com` or `Leo Martins <leo@example.com>`. */
@@ -44,7 +45,7 @@ export type EmailBody = { html: string; text?: string } | { html?: string; text:
 /** A Date, an ISO 8601 text with its zone, or words such as `in 2 hours` or `tomorrow at 9am ET`. */
 export type ScheduledTime = Date | string;
 
-interface EmailFields {
+interface EmailFields extends Misplaced {
   /** Up to 50 recipients, To, Cc and Bcc together. */
   to: Addresses;
   cc?: Addresses;
@@ -56,12 +57,6 @@ interface EmailFields {
   tags?: readonly Tag[];
   /** When to send it, up to 30 days ahead. At once when left out. */
   scheduled_at?: ScheduledTime;
-  /** Resend's spelling: write `reply_to`. */
-  replyTo?: never;
-  /** Resend's spelling: write `scheduled_at`. */
-  scheduledAt?: never;
-  /** Resend's library turns a component into HTML. Here, render it yourself and pass `html`. */
-  react?: never;
 }
 
 /** An email that says everything itself. */
@@ -154,18 +149,18 @@ export class Emails {
 
   /** Sends an email, now or at `scheduled_at`. */
   async send(email: NewEmail, options?: SendOptions): Promise<AcceptedEmail> {
-    refuseReact(email);
-
-    return this.#transport.request({ method: 'POST', path: '/emails', body: email, answer: 'id', repeatable: true, sends: true }, options);
+    return this.#transport.send(() => ({ path: '/emails', body: sendable(email, 'emails.send(email, { idempotencyKey })'), answer: 'id' }), options);
   }
 
   /** Sends up to 100 emails, all of them or none. The ids come in the order of the list. */
   async batch(emails: readonly BatchEmail[], options?: SendOptions): Promise<{ data: AcceptedEmail[] }> {
-    if (Array.isArray(emails)) {
-      emails.forEach(refuseReact);
-    }
+    return this.#transport.send(() => {
+      if (!Array.isArray(emails)) {
+        throw refused('Expected a list of emails.');
+      }
 
-    return this.#transport.request({ method: 'POST', path: '/emails/batch', body: emails, answer: 'list', repeatable: true, sends: true }, options);
+      return { path: '/emails/batch', body: emails.map((email) => sendable(email, 'emails.batch(emails, { idempotencyKey }), one key for all of them')), answer: 'list' };
+    }, options);
   }
 
   /** Reads where an email stands. */
@@ -181,14 +176,5 @@ export class Emails {
   /** Cancels a scheduled email, for good. Canceling it twice gives the same answer. */
   async cancel(id: string, options?: RequestOptions): Promise<CanceledEmail> {
     return this.#transport.request({ method: 'POST', path: path`/emails/${id}/cancel`, answer: 'id', repeatable: true }, options);
-  }
-}
-
-/**
- * The API passes over a field it does not know: beside html or text, a component would be lost and nobody would hear.
- */
-function refuseReact(email: unknown): void {
-  if (typeof email === 'object' && email !== null && 'react' in email && email.react !== undefined) {
-    throw refused('This library does not render React. Render the component to HTML, and pass it in html.');
   }
 }

@@ -1,5 +1,5 @@
 import { path, query } from '../encoding.js';
-import { everyItem, type Page, type PageQuery } from '../pages.js';
+import { everyItem, PAGE, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 
 export interface ApiKey {
@@ -41,12 +41,12 @@ export class ApiKeys {
 
   /** Lists the active keys, newest first, a page at a time. Never the keys themselves. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<ApiKey>> {
-    return this.#transport.request({ method: 'GET', path: `/api-keys${query(page)}`, answer: 'list', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/api-keys${query(page, PAGE)}`, answer: 'list', repeatable: true }, options);
   }
 
   /** Every active key, page after page: `for await (const key of sendoink.apiKeys.listAll())`. */
-  listAll(page: Omit<PageQuery, 'before'> = {}, options?: RequestOptions): AsyncGenerator<ApiKey, void, undefined> {
-    return everyItem(page.after, (after) => this.list({ ...page, after }, options));
+  listAll(page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<ApiKey, void, undefined> {
+    return everyItem(page, (query) => this.list(query, options));
   }
 
   /** Makes a key. The key itself is in `token`, this once. */
