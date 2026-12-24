@@ -452,6 +452,12 @@ test('what JSON would change or lose in silence is refused before anything is se
     [{ subject: Symbol('x') }, /^subject is a symbol/],
     [{ tags: 10n }, /^tags is a bigint/],
     [{ to: ['leo@example.com', undefined] }, /^to\.1 is undefined, which JSON cannot hold\.$/],
+    // Cut in the middle of an emoji, as slice() does.
+    [{ subject: 'Your receipt 🐷'.slice(0, 14) }, /^subject contains half a character \(a lone surrogate\), which UTF-8 cannot encode\.$/],
+    [{ template: { id: ID, variables: { NAME: '🐷 Leo'.slice(1) } } }, /^template\.variables\.NAME contains half a character/],
+    [{ tags: [{ name: 'a', value: new String('\ud83d') }] }, /^tags\.0\.value contains half a character/],
+    [{ headers: { ['X-🐷'.slice(0, 3)]: 'a' } }, /^A key of headers contains half a character/],
+    [{ ['🐷'.slice(1)]: 'a' }, /^A key of what you passed contains half a character/],
     [circular, /^headers contains itself, which JSON cannot hold\.$/],
     [{ get cc() { throw new TypeError('gone'); } }, /cannot be written as JSON: gone/],
   ]) {

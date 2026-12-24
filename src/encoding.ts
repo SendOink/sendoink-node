@@ -18,7 +18,7 @@ function segment(value: unknown): string {
     throw refused(`Expected an id, but got ${typeof value === 'string' || typeof value === 'number' ? `"${value}"` : kindOf(value)}.`);
   }
 
-  return encoded(value, 'The id');
+  return encodeURIComponent(whole(value, 'The id'));
 }
 
 /**
@@ -45,15 +45,19 @@ function parameter(value: unknown, name: string): string {
     throw refused(`${name} cannot be ${kindOf(value)}.`);
   }
 
-  return encoded(String(written), name);
+  return encodeURIComponent(String(written));
 }
 
-function encoded(value: string, name: string): string {
-  try {
-    return encodeURIComponent(value);
-  } catch {
+/**
+ * The text as it is, or a refusal when half a character is in it, such as the half of an emoji that slice() leaves: the API
+ * could read nothing of a request with one.
+ */
+function whole(text: string, name: string): string {
+  if (/\p{Surrogate}/u.test(text)) {
     throw refused(`${name} contains half a character (a lone surrogate), which UTF-8 cannot encode.`);
   }
+
+  return text;
 }
 
 /**
@@ -75,7 +79,11 @@ export function json(body: unknown, path = ''): string {
 function written(value: unknown, path: string, within: readonly unknown[]): unknown {
   const name = path === '' ? 'What you passed' : path;
 
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value) || (value === undefined && !Array.isArray(within.at(-1)))) {
+  if (typeof value === 'string') {
+    return whole(value, name);
+  }
+
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value) || (value === undefined && !Array.isArray(within.at(-1)))) {
     return value;
   }
 
@@ -135,7 +143,9 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
     );
   }
 
-  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, written(item, at(field), around)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([field, item]) => [whole(field, `A key of ${path === '' ? 'what you passed' : path}`), written(item, at(field), around)]),
+  );
 }
 
 function isAttachment(path: string): boolean {
