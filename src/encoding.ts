@@ -18,11 +18,7 @@ function segment(value: unknown): string {
     throw refused(`Expected an id, but got ${typeof value === 'string' || typeof value === 'number' ? `"${value}"` : kindOf(value)}.`);
   }
 
-  try {
-    return encodeURIComponent(value);
-  } catch {
-    throw refused('The id contains half a character (a lone surrogate), which UTF-8 cannot encode.');
-  }
+  return encoded(value, 'The id');
 }
 
 /**
@@ -38,7 +34,26 @@ export function query(parameters: unknown, names: readonly string[]): string {
     }),
   ).filter(([, value]) => value !== undefined && value !== null);
 
-  return given.length === 0 ? '' : `?${new URLSearchParams(given.map(([name, value]) => [name, String(JSON.parse(json(value, name)))]))}`;
+  return given.length === 0 ? '' : `?${given.map(([name, value]) => `${name}=${parameter(value, name)}`).join('&')}`;
+}
+
+function parameter(value: unknown, name: string): string {
+  const written: unknown = JSON.parse(json(value, name));
+
+  // As a text it would be "[object Object]", or "a,b", and nothing would be found.
+  if (typeof written === 'object') {
+    throw refused(`${name} cannot be ${kindOf(value)}.`);
+  }
+
+  return encoded(String(written), name);
+}
+
+function encoded(value: string, name: string): string {
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    throw refused(`${name} contains half a character (a lone surrogate), which UTF-8 cannot encode.`);
+  }
 }
 
 /**

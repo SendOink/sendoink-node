@@ -324,14 +324,31 @@ test('a date that a list begins at goes as one of a body, to the millisecond, an
     }
   }
 
-  // Written as a text, each would be another one, and the list too.
+  assert.equal(api.requests.length, 0);
+});
+
+test('what no list can be asked for is refused by its name: as a text it would be another thing, and the list too', async (t) => {
+  const api = await fakeApi(t, { body: { data: [], has_more: false } });
+  const { emails } = api.client().sandbox;
+
   for (const [filter, message] of [
+    [{ subject: { contains: 'receipt' } }, /^subject cannot be an object\.$/],
+    [{ to: ['leo@example.com', 'ana@example.com'] }, /^to cannot be an array\.$/],
+    [{ to: [] }, /^to cannot be an array\.$/],
+    [{ since: { toJSON: () => ['now'] } }, /^since cannot be an object\.$/],
     [{ subject: /receipt/i }, /^subject is a value of type RegExp/],
     [{ subject: () => 'receipt' }, /^subject is a function, which JSON cannot hold\.$/],
     [{ to: new Set(['leo@example.com']) }, /^to is a value of type Set/],
     [{ limit: NaN }, /^limit is NaN, which JSON cannot hold\.$/],
+    // Cut in the middle of an emoji, as slice() does.
+    [{ subject: 'Your receipt 🐷'.slice(0, 14) }, /^subject contains half a character \(a lone surrogate\), which UTF-8 cannot encode\.$/],
   ]) {
-    assert.match((await rejection(sandbox.emails.list(filter))).message, message);
+    for (const call of [() => emails.list(filter), () => emails.listAll(filter).next()]) {
+      const error = await rejection(call());
+
+      assert.equal(error.code, 'invalid_request', String(message));
+      assert.match(error.message, message);
+    }
   }
 
   assert.equal(api.requests.length, 0);
