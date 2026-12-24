@@ -219,7 +219,8 @@ test('nothing shows the key: not the client, nor any error, whatever comes back'
   );
   const client = api.client({ maxRetries: 0 });
   const transport = new Transport({ apiKey: KEY, baseUrl: api.url, timeout: 1000, maxRetries: 0 });
-  const seen = [client, client.emails, client.inboxes.messages, transport];
+  const seen = [client, client.emails, client.inboxes.messages, client.sandbox, transport];
+  const errors = seen.length;
 
   for (let call = 0; call < 6; call++) {
     seen.push(await rejection(client.emails.send(EMAIL)));
@@ -242,9 +243,9 @@ test('nothing shows the key: not the client, nor any error, whatever comes back'
   }
 
   assert.deepEqual(
-    seen.slice(4).map(({ code }) => code),
+    seen.slice(errors).map(({ code }) => code),
     ['invalid_api_key', 'validation_error', 'http_error', 'invalid_response', 'unexpected_redirect', 'connection_failed', 'connection_failed'],
   );
-  assert.equal(seen[4].message, 'Wrong key: [redacted], Bearer [redacted]');
-  assert.ok(seen.slice(4).every((error) => error instanceof SendOinkError));
+  assert.equal(seen[errors].message, 'Wrong key: [redacted], Bearer [redacted]');
+  assert.ok(seen.slice(errors).every((error) => error instanceof SendOinkError));
 });

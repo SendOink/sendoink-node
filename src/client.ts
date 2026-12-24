@@ -4,6 +4,7 @@ import { ApiKeys } from './resources/api-keys.js';
 import { Domains } from './resources/domains.js';
 import { Emails } from './resources/emails.js';
 import { Inboxes } from './resources/inboxes.js';
+import { Sandbox } from './resources/sandbox.js';
 import { Suppressions } from './resources/suppressions.js';
 import { Templates } from './resources/templates.js';
 import { Webhooks } from './resources/webhooks.js';
@@ -35,6 +36,7 @@ export class SendOink {
   readonly suppressions: Suppressions;
   readonly templates: Templates;
   readonly inboxes: Inboxes;
+  readonly sandbox: Sandbox;
 
   constructor(apiKey?: string, options?: SendOinkOptions) {
     const { baseUrl, timeout, maxRetries, fetch, dangerouslyAllowBrowser } = known(options, ['baseUrl', 'timeout', 'maxRetries', 'fetch', 'dangerouslyAllowBrowser'], misconfigured, {
@@ -68,6 +70,7 @@ export class SendOink {
     this.suppressions = new Suppressions(transport);
     this.templates = new Templates(transport);
     this.inboxes = new Inboxes(transport);
+    this.sandbox = new Sandbox(transport);
   }
 }
 

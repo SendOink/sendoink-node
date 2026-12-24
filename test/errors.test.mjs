@@ -91,7 +91,7 @@ test('an answer that is not one of the API\'s is an error, never an email that s
     assert.equal((await rejection(api.client({ maxRetries: 0 }).emails.batch([EMAIL]))).code, 'invalid_response', body);
   }
 
-  for (const list of [(client) => client.apiKeys, (client) => client.suppressions, (client) => client.templates, (client) => ofOneInbox(client.inboxes.messages)]) {
+  for (const list of [(client) => client.apiKeys, (client) => client.suppressions, (client) => client.templates, (client) => ofOneInbox(client.inboxes.messages), (client) => client.sandbox.emails]) {
     for (const body of ['{"data":[]}', '{"data":[],"has_more":null}', '{"data":[],"has_more":1}', '{"data":[],"has_more":"false"}', '{"has_more":false}']) {
       const api = await fakeApi(t, { status: 200, body });
 
@@ -100,8 +100,13 @@ test('an answer that is not one of the API\'s is an error, never an email that s
     }
   }
 
-  const replay = await fakeApi(t, { status: 200, body: '[]' });
-  assert.equal((await rejection(replay.client().webhooks.replay(ID))).code, 'invalid_response');
+  const noObject = await fakeApi(t, { status: 200, body: '[]' });
+
+  for (const call of [(client) => client.webhooks.replay(ID), (client) => client.sandbox.emails.clear()]) {
+    const { code, outcomeUnknown } = await rejection(call(noObject.client()));
+
+    assert.deepEqual([code, outcomeUnknown], ['invalid_response', true], String(call));
+  }
 });
 
 test('a redirect is never followed, so the key goes nowhere else', async (t) => {

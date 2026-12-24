@@ -54,10 +54,16 @@ const CALLS = {
   'inboxes.messages.raw': [[ID, OTHER], `GET /inboxes/${ID}/messages/${OTHER}/raw`],
   'inboxes.messages.attachment': [[ID, OTHER, 0], `GET /inboxes/${ID}/messages/${OTHER}/attachments/0`],
   'inboxes.messages.delete': [[ID, OTHER], `DELETE /inboxes/${ID}/messages/${OTHER}`],
+  'sandbox.emails.list': [[{ to: 'leo@example.com', limit: 5 }], 'GET /sandbox/emails?to=leo%40example.com&limit=5'],
+  'sandbox.emails.get': [[ID], `GET /sandbox/emails/${ID}`],
+  'sandbox.emails.raw': [[ID], `GET /sandbox/emails/${ID}/raw`],
+  'sandbox.emails.attachment': [[ID, 0], `GET /sandbox/emails/${ID}/attachments/0`],
+  'sandbox.emails.delete': [[ID], `DELETE /sandbox/emails/${ID}`],
+  'sandbox.emails.clear': [[], 'DELETE /sandbox/emails'],
 };
 
 const SENDS = ['emails.send', 'emails.batch', 'inboxes.messages.reply'];
-const BYTES = ['inboxes.messages.raw', 'inboxes.messages.attachment'];
+const BYTES = ['inboxes.messages.raw', 'inboxes.messages.attachment', 'sandbox.emails.raw', 'sandbox.emails.attachment'];
 
 const method = (client, name) => {
   const names = name.split('.');
@@ -93,20 +99,31 @@ test('every method makes the request the API has, and gives back its answer', as
   }
 });
 
-test('a connect link has no id, and is an answer all the same', async (t) => {
-  const answer = { supported: false, dns_provider: null, links: [] };
-  const api = await fakeApi(t, { body: answer });
+test('an answer without its id, or its list, is refused, and the few that have neither come through', async (t) => {
+  const withoutId = { 'domains.connectLink': { supported: false, dns_provider: null, links: [] }, 'webhooks.replay': { replayed: 2, has_more: false }, 'sandbox.emails.clear': { deleted: 3 } };
 
-  assert.deepEqual(await api.client().domains.connectLink(ID), answer);
+  for (const [name, [args]] of Object.entries(CALLS).filter(([name]) => !BYTES.includes(name))) {
+    const answer = withoutId[name] ?? { made_up: true };
+    const api = await fakeApi(t, { body: answer });
+    const call = method(api.client({ maxRetries: 0 }), name)(...args);
+
+    if (name in withoutId) {
+      assert.deepEqual(await call, answer, name);
+    } else {
+      assert.equal((await rejection(call)).code, 'invalid_response', name);
+    }
+  }
 });
 
 test('a message and an attachment come byte for byte, text or not', async (t) => {
   const bytes = Buffer.from([0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80, 0x7b]);
   const api = await fakeApi(t, { body: bytes, headers: { 'Content-Type': 'message/rfc822' } });
-  const { messages } = api.client().inboxes;
+  const { inboxes, sandbox } = api.client();
 
-  assert.deepEqual([...(await messages.raw(ID, OTHER))], [...bytes]);
-  assert.deepEqual([...(await messages.attachment(ID, OTHER, 3))], [...bytes]);
+  assert.deepEqual([...(await inboxes.messages.raw(ID, OTHER))], [...bytes]);
+  assert.deepEqual([...(await inboxes.messages.attachment(ID, OTHER, 3))], [...bytes]);
+  assert.deepEqual([...(await sandbox.emails.raw(ID))], [...bytes]);
+  assert.deepEqual([...(await sandbox.emails.attachment(ID, 3))], [...bytes]);
 });
 
 test('no method is left out of the table above', async (t) => {
@@ -120,7 +137,7 @@ test('no method is left out of the table above', async (t) => {
   };
   walk(client(), '');
 
-  const pages = ['apiKeys.listAll', 'suppressions.listAll', 'templates.listAll', 'inboxes.messages.listAll'];
+  const pages = ['apiKeys.listAll', 'suppressions.listAll', 'templates.listAll', 'inboxes.messages.listAll', 'sandbox.emails.listAll'];
 
   assert.deepEqual(found.sort(), [...Object.keys(CALLS), ...pages].sort());
 });
@@ -131,6 +148,8 @@ test('what an argument may leave out, the request leaves out', async (t) => {
 
   await client.apiKeys.list();
   await client.suppressions.list({ limit: undefined, origin: undefined });
+  await client.sandbox.emails.list();
+  await client.sandbox.emails.list({ to: undefined, subject: null, since: undefined, limit: null });
   await client.inboxes.create();
   await client.webhooks.replay(ID);
 
@@ -139,6 +158,8 @@ test('what an argument may leave out, the request leaves out', async (t) => {
     [
       ['/api-keys', ''],
       ['/suppressions', ''],
+      ['/sandbox/emails', ''],
+      ['/sandbox/emails', ''],
       ['/inboxes', '{}'],
       [`/webhooks/${ID}/replay`, '{}'],
     ],
@@ -165,10 +186,12 @@ test('an id is only ever an id, whatever is in it', async (t) => {
 
     await api.client().inboxes.messages.delete(ID, id);
     await api.client().suppressions.get(id);
+    await api.client().sandbox.emails.delete(id);
+    await api.client().sandbox.emails.raw(id);
 
     assert.deepEqual(
       api.requests.map(({ url }) => url),
-      [`/inboxes/${ID}/messages/${encoded}`, `/suppressions/${encoded}`],
+      [`/inboxes/${ID}/messages/${encoded}`, `/suppressions/${encoded}`, `/sandbox/emails/${encoded}`, `/sandbox/emails/${encoded}/raw`],
     );
   }
 });
@@ -186,6 +209,10 @@ test('an id that would lead to another address is refused before anything is sen
       () => client.inboxes.messages.delete(id, ID),
       () => client.inboxes.messages.attachment(ID, OTHER, id),
       () => client.inboxes.messages.list(id),
+      () => client.sandbox.emails.get(id),
+      // With no id, it would be the request that deletes them all.
+      () => client.sandbox.emails.delete(id),
+      () => client.sandbox.emails.attachment(ID, id),
     ]) {
       // The call itself never throws: what goes wrong is always in the promise.
       const promise = call();
@@ -261,6 +288,64 @@ test('dates are sent as the API reads them', async (t) => {
     api.requests.map(({ body }) => JSON.parse(body).scheduled_at),
     ['2026-12-24T12:00:00.500Z', '2026-12-24T12:00:00.500Z'],
   );
+});
+
+test('what a list is asked for reaches the API as it was written, a + and all', async (t) => {
+  const api = await fakeApi(t, { body: { data: [], has_more: false } });
+  const { emails } = api.client().sandbox;
+  const written = [
+    { to: 'leo+news@example.com', subject: 'R&D = 1 + 1? 100% #1 "ok"', since: '2026-12-24T12:00:00+02:00', limit: 5, after: ID },
+    { subject: 'Olá, José: 猪 🐷\r\nX-Evil: 1', since: 'yesterday, more or less' },
+    { to: '', subject: '&limit=100&to=ana@example.com' },
+  ];
+
+  for (const filter of written) await emails.list(filter);
+
+  assert.deepEqual(
+    // As a server reads it: a + that was not encoded is a space.
+    api.requests.map(({ url }) => [...new URL(url, api.url).searchParams]),
+    written.map((filter) => Object.entries(filter).map(([name, value]) => [name, String(value)])),
+  );
+  assert.ok(api.requests[0].url.startsWith('/sandbox/emails?to=leo%2Bnews%40example.com&'));
+});
+
+test('a date that a list begins at goes as one of a body, to the millisecond, and is refused as one', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
+  const { emails, sandbox } = api.client();
+  // In the zone that Luxon writes, as in UTC.
+  const dates = [new Date('2026-12-24T12:00:00.999Z'), new Date('2026-12-24T14:00:00+02:00'), { toJSON: () => '2026-12-24T14:00:00.999+02:00' }];
+
+  for (const date of dates) {
+    await emails.send({ ...EMAIL, scheduled_at: date });
+    await sandbox.emails.list({ since: date });
+
+    const [sent, listed] = api.requests.splice(0);
+    assert.equal(new URL(listed.url, api.url).searchParams.get('since'), JSON.parse(sent.body).scheduled_at);
+    assert.equal(JSON.parse(sent.body).scheduled_at, date.toJSON());
+  }
+
+  for (const wrong of [new Date('nonsense'), { toJSON: () => null }, { toJSON() {} }, { toJSON: () => assert.fail('gone') }, new Map(), /12/, new Uint8Array(3), Promise.resolve(new Date())]) {
+    const { message } = await rejection(emails.send({ ...EMAIL, scheduled_at: wrong }));
+
+    for (const call of [() => sandbox.emails.list({ since: wrong }), () => sandbox.emails.listAll({ since: wrong }).next()]) {
+      const error = await rejection(call());
+
+      assert.equal(error.code, 'invalid_request', message);
+      assert.equal(error.message, message.replace('scheduled_at', 'since'));
+    }
+  }
+
+  // Written as a text, each would be another one, and the list too.
+  for (const [filter, message] of [
+    [{ subject: /receipt/i }, /^subject is of the type RegExp/],
+    [{ subject: () => 'receipt' }, /^subject is a function/],
+    [{ to: new Set(['leo@example.com']) }, /^to is of the type Set/],
+    [{ limit: NaN }, /^limit is NaN/],
+  ]) {
+    assert.match((await rejection(sandbox.emails.list(filter))).message, message);
+  }
+
+  assert.equal(api.requests.length, 0);
 });
 
 test('bytes become the same base64 with a Buffer and without one', (t) => {
@@ -496,7 +581,7 @@ test('an option that no method knows is refused by every one of them', async (t)
   const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
   const client = api.client();
   // Those whose last argument before the options may be left out.
-  const missing = { 'apiKeys.list': 1, 'suppressions.list': 1, 'templates.list': 1, 'webhooks.replay': 2, 'inboxes.create': 1, 'inboxes.messages.list': 2 };
+  const missing = { 'apiKeys.list': 1, 'suppressions.list': 1, 'templates.list': 1, 'webhooks.replay': 2, 'inboxes.create': 1, 'inboxes.messages.list': 2, 'sandbox.emails.list': 1 };
 
   for (const [name, [given]] of Object.entries(CALLS)) {
     const args = [...given, ...Array(Math.max(0, (missing[name] ?? 0) - given.length)).fill(undefined)];
@@ -550,17 +635,18 @@ test('null and undefined, where something may be left out, are nothing given', a
     await client.emails.send(EMAIL, nothing);
     await client.domains.list(nothing);
     await client.domains.list({ timeout: undefined, maxRetries: undefined, signal: undefined, whatever: undefined });
+    await client.sandbox.emails.clear(nothing);
 
-    for (const resource of [client.apiKeys, client.suppressions, client.templates]) {
+    for (const resource of [client.apiKeys, client.suppressions, client.templates, client.sandbox.emails]) {
       for await (const item of resource.listAll(nothing, nothing)) assert.fail(item);
     }
     for await (const item of client.inboxes.messages.listAll(ID, nothing, nothing)) assert.fail(item);
   }
 
   const asked = api.requests.map(({ url, body }) => `${url} ${body}`);
-  assert.equal(asked.length, 22);
-  assert.deepEqual(asked.slice(0, 11), asked.slice(11));
-  assert.deepEqual(asked.slice(0, 7), ['/api-keys ', `/inboxes/${ID}/messages `, '/inboxes {}', `/webhooks/${ID}/replay {}`, `/emails ${JSON.stringify(EMAIL)}`, '/domains ', '/domains ']);
+  assert.equal(asked.length, 26);
+  assert.deepEqual(asked.slice(0, 13), asked.slice(13));
+  assert.deepEqual(asked.slice(0, 8), ['/api-keys ', `/inboxes/${ID}/messages `, '/inboxes {}', `/webhooks/${ID}/replay {}`, `/emails ${JSON.stringify(EMAIL)}`, '/domains ', '/domains ', '/sandbox/emails ']);
 });
 
 test('an email that is nothing, or no object, is refused before anything is sent', async (t) => {
@@ -582,7 +668,7 @@ test('an email that is nothing, or no object, is refused before anything is sent
 
 test('a parameter that a list does not have is refused, or the list would be another one', async (t) => {
   const api = await fakeApi(t, { body: { data: [], has_more: false } });
-  const { apiKeys, suppressions, inboxes } = api.client();
+  const { apiKeys, suppressions, inboxes, sandbox } = api.client();
 
   for (const [call, message] of [
     [() => suppressions.list({ orgin: 'bounce' }), /^orgin is not a parameter of this list.*limit, after, before and origin/],
@@ -595,6 +681,12 @@ test('a parameter that a list does not have is refused, or the list would be ano
     [() => suppressions.listAll({ before: ID }).next(), /^before is not a parameter/],
     [() => suppressions.listAll('bounce').next(), /^The parameters of a list are an object/],
     [() => inboxes.messages.listAll(ID, {}, { retries: 1 }).next(), /^retries is not an option/],
+    [() => sandbox.emails.list({ form: 'hello@acme.com' }), /^form is not a parameter of this list.*to, subject, since, limit and after/],
+    [() => sandbox.emails.list({ before: ID }), /^before is not a parameter of this list/],
+    [() => sandbox.emails.listAll({ from: 'hello@acme.com' }).next(), /^from is not a parameter/],
+    [() => sandbox.emails.listAll({ before: ID }).next(), /^before is not a parameter/],
+    [() => sandbox.emails.listAll({}, { retries: 1 }).next(), /^retries is not an option/],
+    [() => sandbox.emails.list('leo@example.com'), /^The parameters of a list are an object/],
   ]) {
     const error = await rejection(call());
 

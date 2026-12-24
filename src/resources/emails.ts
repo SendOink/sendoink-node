@@ -126,6 +126,8 @@ export interface Email {
   /** When it goes out, or went. null for one sent at once. */
   scheduled_at: string | null;
   sent_at: string | null;
+  /** `true` for an email sent with a test key, which went to nobody. Missing in every other. */
+  test?: true;
 }
 
 export interface RescheduledEmail {

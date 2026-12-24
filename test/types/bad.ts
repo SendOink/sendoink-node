@@ -82,6 +82,14 @@ sendoink.suppressions.list({ origin: 'mood' });
 sendoink.inboxes.messages.list('inbox', { before: 'x' });
 // @ts-expect-error
 sendoink.suppressions.listAll({ before: 'x' });
+// @ts-expect-error
+sendoink.sandbox.emails.list({ before: 'x' });
+// @ts-expect-error
+sendoink.sandbox.emails.listAll({ before: 'x' });
+// @ts-expect-error
+sendoink.sandbox.emails.list({ to: ['leo@example.com'] });
+// @ts-expect-error
+sendoink.sandbox.emails.list({ from: 'hello@acme.com' });
 
 export async function mistakes(body: { type: string }, headers: Headers): Promise<void> {
   // The body as it was parsed.
@@ -103,11 +111,13 @@ export async function mistakes(body: { type: string }, headers: Headers): Promis
   // @ts-expect-error
   event.data.bounce;
 
-  // A list comes without the records, and a list of endpoints without their secrets.
+  // A list comes without the records, a list of endpoints without their secrets, and one of test emails without what they say.
   // @ts-expect-error
   (await sendoink.domains.list()).data[0]?.records;
   // @ts-expect-error
   (await sendoink.webhooks.list()).data[0]?.signing_secret;
   // @ts-expect-error
   (await sendoink.apiKeys.list()).data[0]?.token;
+  // @ts-expect-error
+  (await sendoink.sandbox.emails.list()).data[0]?.text;
 }

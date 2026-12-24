@@ -1,6 +1,6 @@
 // What people write, which has to compile.
 import { SendOink, SendOinkError, verifyWebhook } from 'sendoink';
-import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, SendOinkErrorCode, Suppression, WebhookEvent, WebhookEventData } from 'sendoink';
+import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData } from 'sendoink';
 
 const fetchOfMine: FetchLike = (url, init) => fetch(url, init);
 
@@ -88,6 +88,28 @@ export async function reads(): Promise<void> {
   await sendoink.templates.update('receipt', { alias: null, text: null });
   await sendoink.webhooks.replay('webhook', { since: new Date() });
   await sendoink.webhooks.update('webhook', { status: 'disabled' });
+}
+
+export async function tests(): Promise<string | null> {
+  const page: Page<TestEmail> = await sendoink.sandbox.emails.list({ to: 'leo@example.com', subject: 'receipt', since: new Date(), limit: 1, after: 'email' });
+  const found: Email | undefined = page.data[0];
+
+  for await (const { id, test, status } of sendoink.sandbox.emails.listAll({ since: '2026-12-24T12:00:00Z' })) {
+    if (test && status === 'bounced') await sendoink.sandbox.emails.delete(id);
+  }
+
+  const email: TestEmailWithContent = await sendoink.sandbox.emails.get(found!.id, { timeout: 5000 });
+  const files: Uint8Array[] = [await sendoink.sandbox.emails.raw(email.id)];
+  for (const { index } of email.attachments) files.push(await sendoink.sandbox.emails.attachment(email.id, index));
+
+  const { deleted } = await sendoink.sandbox.emails.clear();
+  deleted satisfies number;
+
+  // With a live key, there is no such field.
+  const { test } = await sendoink.emails.get(email.id);
+  const isTest: true | undefined = test;
+
+  return isTest && !email.is_truncated && email.events.at(-1)?.type === 'delivered' ? email.text : email.html;
 }
 
 export async function catches(): Promise<number | undefined> {

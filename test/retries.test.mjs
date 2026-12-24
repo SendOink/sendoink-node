@@ -49,6 +49,8 @@ for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
       () => client.templates.duplicate(ID),
       () => client.inboxes.create(),
       () => client.domains.create({ name: 'acme.com' }),
+      // It would delete what came in between, which nobody saw.
+      () => client.sandbox.emails.clear(),
     ];
 
     for (const call of calls) {
@@ -72,6 +74,9 @@ for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
       (client) => client.templates.publish(ID),
       (client) => client.templates.list(),
       (client) => client.webhooks.delete(ID),
+      (client) => client.sandbox.emails.list(),
+      (client) => client.sandbox.emails.get(ID),
+      (client) => client.sandbox.emails.delete(ID),
     ];
 
     for (const call of calls) {
@@ -163,11 +168,17 @@ test('a download whose answer was lost is asked for again', async (t) => {
   skipWaits(t);
 
   for (const failure of [hangUp, cutInTheMiddle, refusal(503, 'service_unavailable')]) {
-    const api = await fakeApi(t, failure, { body: 'From: leo@example.com' });
-    const { messages } = api.client().inboxes;
+    for (const download of [
+      ({ inboxes }) => inboxes.messages.raw(ID, ID),
+      ({ inboxes }) => inboxes.messages.attachment(ID, ID, 0),
+      ({ sandbox }) => sandbox.emails.raw(ID),
+      ({ sandbox }) => sandbox.emails.attachment(ID, 0),
+    ]) {
+      const api = await fakeApi(t, failure, { body: 'From: leo@example.com' });
 
-    assert.equal(new TextDecoder().decode(await messages.raw(ID, ID)), 'From: leo@example.com');
-    assert.equal(api.requests.length, 2);
+      assert.equal(new TextDecoder().decode(await download(api.client())), 'From: leo@example.com');
+      assert.equal(api.requests.length, 2);
+    }
   }
 });
 
@@ -196,12 +207,14 @@ for (const [what, failure] of Object.entries(NOBODY_KNOWS)) {
 
     const never = await fakeApi(t, failure);
 
-    for (const call of [(client) => client.emails.batch([EMAIL]), (client) => client.inboxes.messages.reply(ID, ID, { text: 'Hi' }), (client) => client.apiKeys.create({ name: 'Store' }), (client) => client.domains.delete(ID)]) {
+    for (const call of [(client) => client.emails.batch([EMAIL]), (client) => client.inboxes.messages.reply(ID, ID, { text: 'Hi' }), (client) => client.apiKeys.create({ name: 'Store' }), (client) => client.domains.delete(ID), (client) => client.sandbox.emails.delete(ID), (client) => client.sandbox.emails.clear()]) {
       assert.equal((await rejection(call(never.client()))).outcomeUnknown, true, String(call));
     }
 
     // Nothing was asked for but to look.
-    assert.equal((await rejection(never.client().emails.get(ID))).outcomeUnknown, false);
+    for (const call of [(client) => client.emails.get(ID), (client) => client.sandbox.emails.list()]) {
+      assert.equal((await rejection(call(never.client()))).outcomeUnknown, false, String(call));
+    }
   });
 }
 
@@ -264,15 +277,19 @@ test('whatever is wrong with a send, its error has the key it was given', async 
 test('past the rate, even what is not repeatable waits as long as the API says: nothing was done', async (t) => {
   const waits = skipWaits(t);
   const busy = (seconds) => refusal(429, 'rate_limit_exceeded', { headers: { 'Retry-After': seconds } });
-  const api = await fakeApi(t, busy('1'), busy('30'), ok);
 
-  await api.client().apiKeys.create({ name: 'Store' });
+  for (const call of [(client) => client.apiKeys.create({ name: 'Store' }), (client) => client.sandbox.emails.clear()]) {
+    const api = await fakeApi(t, busy('1'), busy('30'), ok);
 
-  assert.equal(api.requests.length, 3);
-  assert.equal(waits.length, 2);
-  // Never before the time, and a little after it, so that clients do not all come back at once.
-  assert.ok(waits[0] >= 1125 && waits[0] <= 1250, String(waits));
-  assert.ok(waits[1] >= 30_250 && waits[1] <= 30_500, String(waits));
+    await call(api.client());
+
+    assert.equal(api.requests.length, 3);
+    const [first, second, ...others] = waits.splice(0);
+    assert.deepEqual(others, []);
+    // Never before the time, and a little after it, so that clients do not all come back at once.
+    assert.ok(first >= 1125 && first <= 1250, String(first));
+    assert.ok(second >= 30_250 && second <= 30_500, String(second));
+  }
 });
 
 test('a wait of more than 30 seconds is told instead of waited', async (t) => {

@@ -9,6 +9,7 @@ const LISTS = {
   '/suppressions': (client) => client.suppressions,
   '/templates': (client) => client.templates,
   [`/inboxes/${ID}/messages`]: (client) => ({ list: (...args) => client.inboxes.messages.list(ID, ...args), listAll: (...args) => client.inboxes.messages.listAll(ID, ...args) }),
+  '/sandbox/emails': (client) => client.sandbox.emails,
 };
 
 for (const [path, resource] of Object.entries(LISTS)) {
@@ -40,6 +41,18 @@ for (const [path, resource] of Object.entries(LISTS)) {
     );
   });
 }
+
+test('what a list is asked for holds for each of its pages, a date too', async (t) => {
+  const api = await fakeApi(t, page(0, 1, true), page(1, 2, true), page(2, 3, false));
+  const filter = { to: 'leo+news@example.com', subject: 'Your receipt', since: new Date('2026-12-24T12:00:00.500Z') };
+
+  for await (const item of api.client().sandbox.emails.listAll(filter)) assert.ok(item);
+
+  assert.deepEqual(
+    api.requests.map(({ url }) => Object.fromEntries(new URL(url, api.url).searchParams)),
+    [{}, { after: 'id-0' }, { after: 'id-1' }].map((place) => ({ ...filter, since: '2026-12-24T12:00:00.500Z', ...place })),
+  );
+});
 
 test('an empty list ends at once', async (t) => {
   const api = await fakeApi(t, page(0, 0, false));

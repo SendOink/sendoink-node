@@ -296,8 +296,8 @@ for await (const { email, origin } of sendoink.suppressions.listAll()) {
 }
 ```
 
-`apiKeys`, `suppressions`, `templates` and `inboxes.messages` have both. `domains`, `webhooks` and `inboxes` come all
-at once from `list()`, in `data`.
+`apiKeys`, `suppressions`, `templates`, `inboxes.messages` and `sandbox.emails` have both. `domains`, `webhooks` and
+`inboxes` come all at once from `list()`, in `data`.
 
 ## Every method
 
@@ -314,6 +314,7 @@ Without [full access](https://sendoink.com/docs/authentication), a key can use o
 | `templates` | `list` `listAll` `create` `get` `update` `publish` `duplicate` `delete` |
 | `inboxes` | `list` `create` `get` `delete` |
 | `inboxes.messages` | `list` `listAll` `get` `reply` `raw` `attachment` `delete` |
+| `sandbox.emails` | `list` `listAll` `get` `raw` `attachment` `delete` `clear` |
 
 A new domain, for example, comes with the DNS records to publish:
 

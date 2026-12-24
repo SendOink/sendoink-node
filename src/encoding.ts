@@ -27,7 +27,8 @@ function segment(value: unknown): string {
 }
 
 /**
- * The parameters of a list that were given a value.
+ * The parameters of a list that were given a value, each as a body would have it: a date is written the same way, and refused
+ * the same way when it is none.
  */
 export function query(parameters: unknown, names: readonly string[]): string {
   const given = Object.entries(
@@ -38,7 +39,7 @@ export function query(parameters: unknown, names: readonly string[]): string {
     }),
   ).filter(([, value]) => value !== undefined && value !== null);
 
-  return given.length === 0 ? '' : `?${new URLSearchParams(given.map(([name, value]) => [name, String(value)]))}`;
+  return given.length === 0 ? '' : `?${new URLSearchParams(given.map(([name, value]) => [name, String(JSON.parse(json(value, name)))]))}`;
 }
 
 /**
@@ -46,9 +47,9 @@ export function query(parameters: unknown, names: readonly string[]): string {
  * name: an invalid date becomes null, and the email would go out at once; a Headers or a Map becomes {}, and the email would
  * go without them.
  */
-export function json(body: unknown): string {
+export function json(body: unknown, path = ''): string {
   try {
-    return JSON.stringify(written(body, '', []));
+    return JSON.stringify(written(body, path, []));
   } catch (error) {
     throw error instanceof SendOinkError ? error : refused(`The request cannot be written as JSON: ${error instanceof Error ? error.message : typeof error}.`);
   }
