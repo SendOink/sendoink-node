@@ -1,6 +1,6 @@
 // What people write, which has to compile.
 import { SendOink, SendOinkError, verifyWebhook } from 'sendoink';
-import type { ApiErrorCode, Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, ReceivedMessageWithContent, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData, WebhookEventType } from 'sendoink';
+import type { ApiErrorCode, Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedAttachment, ReceivedMessage, ReceivedMessageWithContent, SendOinkErrorCode, Suppression, TestEmail, TestEmailEvent, TestEmailWithContent, WebhookEvent, WebhookEventData, WebhookEventType } from 'sendoink';
 
 const fetchOfMine: FetchLike = (url, init) => fetch(url, init);
 
@@ -102,7 +102,7 @@ export async function tests(): Promise<string | null> {
 
   for await (const { id, test, status } of sendoink.sandbox.emails.listAll({ since: '2026-12-24T12:00:00Z' })) {
     test satisfies true;
-    if (status === 'bounced') await sendoink.sandbox.emails.delete(id);
+    if (status === 'bounced') (await sendoink.sandbox.emails.delete(id)) satisfies { id: string; deleted: true };
   }
 
   const email: TestEmailWithContent = await sendoink.sandbox.emails.get(found!.id, { timeout: 5000 });
@@ -118,6 +118,73 @@ export async function tests(): Promise<string | null> {
 
   return isTest && !email.is_truncated && email.events.at(-1)?.type === 'delivered' ? email.text : email.html;
 }
+
+// What people put in the place of the API in tests of their own: an email with all that one may have, and one with the least.
+const time = '2026-12-24T12:00:00Z';
+const file: ReceivedAttachment = { index: 0, filename: 'logo.png', content_type: 'image/png', size_bytes: 48_213, content_id: 'logo', inline: true };
+const content = { text: 'Thanks.', html: '<p>Thanks.</p>', is_truncated: true, attachments: [file] };
+const nothing = { text: null, html: null, is_truncated: false, attachments: [] };
+
+export const testEmail: TestEmailWithContent = {
+  ...content,
+  id: 'email',
+  from: 'Acme <hello@acme.com>',
+  to: ['leo@example.com'],
+  cc: ['ana@example.com'],
+  bcc: ['log@example.com'],
+  reply_to: ['support@acme.com'],
+  subject: 'Your receipt',
+  status: 'delivered',
+  tags: [{ name: 'kind', value: 'receipt' }],
+  template_id: 'template',
+  created_at: time,
+  scheduled_at: time,
+  sent_at: time,
+  test: true,
+  events: [{ type: 'delivered', occurred_at: time }],
+};
+export const plainTestEmail: TestEmailWithContent = { ...testEmail, ...nothing, cc: [], bcc: [], reply_to: [], tags: [], template_id: null, scheduled_at: null, sent_at: null, events: [] };
+
+export const message: ReceivedMessageWithContent = {
+  ...content,
+  id: 'message',
+  inbox_id: 'inbox',
+  from: 'Leo Martins <leo@example.com>',
+  to: ['support@acme.com'],
+  cc: ['ana@example.com'],
+  reply_to: ['leo@example.com'],
+  subject: 'Re: Your receipt',
+  snippet: 'Thanks.',
+  message_id: '<1@example.com>',
+  attachment_count: 1,
+  is_spam: false,
+  is_sender_verified: true,
+  is_parsed: true,
+  blocked_reason: null,
+  size_bytes: 52_133,
+  received_at: time,
+  verdicts: { spam: 'pass', virus: 'pass', spf: 'none', dkim: 'unknown', dmarc: 'pass' },
+};
+export const messageNotKept: ReceivedMessageWithContent = { ...message, ...nothing, from: null, to: [], cc: [], reply_to: [], subject: null, snippet: null, message_id: null, attachment_count: 0, is_parsed: false, blocked_reason: 'virus', verdicts: { spam: null, virus: 'fail', spf: null, dkim: null, dmarc: null } };
+
+export const arrived: WebhookEventData['email.received'] = {
+  email_id: 'message',
+  inbox_id: 'inbox',
+  created_at: time,
+  from: 'Leo Martins <leo@example.com>',
+  to: ['support@acme.com'],
+  cc: ['ana@example.com'],
+  subject: 'Re: Your receipt',
+  message_id: '<1@example.com>',
+  is_spam: false,
+  is_sender_verified: true,
+  is_parsed: true,
+  attachments: [file],
+};
+export const arrivedUnread: WebhookEventData['email.received'] = { ...arrived, from: null, to: [], cc: [], subject: null, message_id: null, is_parsed: false, attachments: [] };
+
+// All that may happen to a test email: with one missing from the type, or one too many, this does not compile.
+export const happens: Record<TestEmailEvent['type'], true> = { scheduled: true, canceled: true, sent: true, delivered: true, delivery_delayed: true, bounced: true, complained: true, failed: true, suppressed: true, opened: true, clicked: true };
 
 export async function catches(): Promise<number | undefined> {
   try {

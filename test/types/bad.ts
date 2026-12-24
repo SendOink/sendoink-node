@@ -1,5 +1,7 @@
 // Mistakes that must not compile. Each is one line, under a note that fails when the line is right.
 import { SendOink, verifyWebhook } from 'sendoink';
+import type { ReceivedMessageWithContent, TestEmailEvent, TestEmailWithContent } from 'sendoink';
+import { message, testEmail } from './good.ts';
 
 const sendoink = new SendOink();
 const email = { from: 'a@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' };
@@ -90,6 +92,22 @@ sendoink.sandbox.emails.listAll({ before: 'x' });
 sendoink.sandbox.emails.list({ to: ['leo@example.com'] });
 // @ts-expect-error
 sendoink.sandbox.emails.list({ from: 'hello@acme.com' });
+
+// What the API never returns, put in its place in a test.
+// @ts-expect-error
+({ ...testEmail, test: false }) satisfies TestEmailWithContent;
+// @ts-expect-error
+({ ...testEmail, is_truncated: undefined }) satisfies TestEmailWithContent;
+// @ts-expect-error
+({ ...testEmail, is_truncated: 'no' }) satisfies TestEmailWithContent;
+// @ts-expect-error
+({ type: 'lost', occurred_at: '2026-12-24T12:00:00Z' }) satisfies TestEmailEvent;
+// @ts-expect-error
+({ type: 'sent' }) satisfies TestEmailEvent;
+// @ts-expect-error
+({ ...message, is_truncated: undefined }) satisfies ReceivedMessageWithContent;
+// @ts-expect-error
+({ ...message, is_truncated: 'no' }) satisfies ReceivedMessageWithContent;
 
 export async function mistakes(body: { type: string }, headers: Headers): Promise<void> {
   // The body as it was parsed.
