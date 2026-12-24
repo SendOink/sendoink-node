@@ -3,15 +3,17 @@
 //   SENDOINK_LIVE_URL           where the API is
 //   SENDOINK_LIVE_KEY           a key with full access
 //   SENDOINK_LIVE_SENDING_KEY   a key with sending access
+//   SENDOINK_LIVE_TEST_KEY      a test key, of a team whose test emails may all be deleted
 //   SENDOINK_LIVE_FROM          a sender on a verified domain
 //   SENDOINK_LIVE_INBOX         an inbox with two emails or more, from a verified sender, the newest with an attachment
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { SendOink } from 'sendoink';
 import { rejection } from '../fake-api.mjs';
 
-const { SENDOINK_LIVE_URL: baseUrl, SENDOINK_LIVE_KEY: key, SENDOINK_LIVE_SENDING_KEY: sendingKey, SENDOINK_LIVE_FROM: from, SENDOINK_LIVE_INBOX: inboxId } = process.env;
-const missing = !baseUrl || !key || !sendingKey || !from || !inboxId;
+const { SENDOINK_LIVE_URL: baseUrl, SENDOINK_LIVE_KEY: key, SENDOINK_LIVE_SENDING_KEY: sendingKey, SENDOINK_LIVE_TEST_KEY: testKey, SENDOINK_LIVE_FROM: from, SENDOINK_LIVE_INBOX: inboxId } = process.env;
+const missing = !baseUrl || !key || !sendingKey || !testKey || !from || !inboxId;
 const NOBODY = '019b4f0a-7c1e-7d3a-9f52-3b8e6a4c2d10';
 const unique = Math.random().toString(36).slice(2, 10);
 
@@ -20,6 +22,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
   const timeout = 120_000;
   const sendoink = missing ? undefined : new SendOink(key, { baseUrl, timeout });
   const sender = missing ? undefined : new SendOink(sendingKey, { baseUrl, timeout });
+  const tester = missing ? undefined : new SendOink(testKey, { baseUrl, timeout });
   const email = { from, to: 'leo@example.com', subject: 'Olá, Leo 🐷', html: '<p>Hello, <b>Leo</b>.</p>' };
 
   /** A client whose first answers never arrive: the API did what it was asked, and nobody heard. */
@@ -273,5 +276,100 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     const last = all.at(-1);
     assert.deepEqual(await messages.delete(inboxId, last.id), { id: last.id, deleted: true });
     assert.equal(await code(messages.get(inboxId, last.id)), 'not_found');
+  });
+
+  test('the sandbox: what a test key sent is found, read and deleted', async () => {
+    const { emails } = tester.sandbox;
+    const to = `leo+${unique}@example.com`;
+    const file = Uint8Array.from({ length: 256 }, (_, index) => index);
+    const content = { text: 'Your code is 1234.', html: '<p>Your code is <b>1234</b>.</p>' };
+    const since = new Date();
+
+    // No domain of the team's is asked for, and an answer that was lost makes no second email here either.
+    const { client, lost } = deaf(testKey);
+    const { id } = await client.emails.send({ from: 'Acme <hello@nobody.example>', to, subject: `R&D + Olá ${unique}`, ...content, attachments: [{ filename: 'bytes.bin', content: file }] });
+    assert.deepEqual(lost, [{ id }]);
+
+    const sent = await tester.emails.get(id);
+    assert.deepEqual([sent.id, sent.test, sent.to, sent.subject], [id, true, [to], `R&D + Olá ${unique}`]);
+    assert.equal(await code(sendoink.emails.get(id)), 'not_found');
+
+    // The id of an email says when it was made, to the millisecond.
+    const made = Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16);
+    const found = async (filter) => (await emails.list(filter)).data.map((email) => email.id);
+
+    for (const filter of [{ to }, { to: to.toUpperCase(), since }, { subject: `&d + olá ${unique}` }, { to, since: new Date(made) }, { to, since: new Date(made).toISOString().replace('Z', '+00:00') }]) {
+      assert.deepEqual(await found(filter), [id], JSON.stringify(filter));
+    }
+    for (const filter of [{ to: `leo+${unique}@example.org` }, { subject: `${unique} R&D` }, { to, since: new Date(made + 1) }]) {
+      assert.deepEqual(await found(filter), [], JSON.stringify(filter));
+    }
+    for (const [filter, field] of [[{ to: 'nobody' }, 'to'], [{ since: 'last week' }, 'since'], [{ limit: 101 }, 'limit']]) {
+      assert.deepEqual(Object.keys((await rejection(emails.list(filter))).fields), [field]);
+    }
+
+    const email = await emails.get(id);
+    assert.deepEqual([email.test, email.text, email.html, email.is_truncated], [true, content.text, content.html, false]);
+    assert.deepEqual(email.attachments.map(({ filename, size_bytes }) => [filename, size_bytes]), [['bytes.bin', 256]]);
+    assert.deepEqual(await emails.attachment(id, email.attachments[0].index), file);
+    assert.match(new TextDecoder().decode(await emails.raw(id)), /^(?:[\w-]+:.*\r\n)/);
+    assert.equal(await code(emails.attachment(id, 99)), 'not_found');
+
+    assert.deepEqual(await emails.delete(id), { id, deleted: true });
+    assert.equal(await code(emails.delete(id)), 'not_found');
+    assert.equal(await code(emails.raw(id)), 'not_found');
+  });
+
+  test('the sandbox: an address says what becomes of its email, and clear() leaves none', async () => {
+    const { emails } = tester.sandbox;
+    const batch = ['delivered', 'bounced', 'failed'].map((outcome) => ({ ...email, to: `${outcome}+${unique}@resend.dev` }));
+    const { data } = await tester.emails.batch([...batch, { ...email, scheduled_at: 'in 2 hours' }]);
+
+    // It comes a moment after the email.
+    await wait(2000);
+
+    const outcomes = [];
+    for (const { id } of data) {
+      const { status, events } = await emails.get(id);
+      outcomes.push([status, ...events.map(({ type }) => type)]);
+    }
+    assert.deepEqual(outcomes, [
+      ['delivered', 'sent', 'delivered'],
+      ['bounced', 'sent', 'bounced'],
+      ['failed', 'failed'],
+      ['scheduled', 'scheduled'],
+    ]);
+
+    const all = [];
+    for await (const { id, test } of emails.listAll({ limit: 1 })) all.push([id, test]);
+    assert.deepEqual(all.map(([id]) => id).slice(0, 4).sort(), data.map(({ id }) => id).sort());
+    assert.ok(all.every(([, test]) => test === true));
+    // A key with full access reads them too.
+    assert.deepEqual((await sendoink.sandbox.emails.list({ limit: 100 })).data.map(({ id }) => id), all.map(([id]) => id));
+
+    const { client, lost } = deaf(testKey);
+    const error = await rejection(client.sandbox.emails.clear());
+    assert.deepEqual([error.code, error.outcomeUnknown, lost], ['connection_failed', true, [{ deleted: all.length }]]);
+    assert.deepEqual(await emails.list(), { data: [], has_more: false });
+    assert.deepEqual(await emails.clear(), { deleted: 0 });
+  });
+
+  test('the sandbox: a test key can do nothing else, and a key that only sends does not read it', async () => {
+    for (const call of [
+      () => tester.emails.cancel(NOBODY),
+      () => tester.emails.reschedule(NOBODY, { scheduled_at: 'in 2 hours' }),
+      () => tester.domains.list(),
+      () => tester.apiKeys.list(),
+      () => tester.webhooks.list(),
+      () => tester.suppressions.list(),
+      () => tester.templates.list(),
+      () => tester.inboxes.list(),
+      () => tester.inboxes.messages.reply(inboxId, NOBODY, { text: 'Hi' }),
+      () => sender.sandbox.emails.list(),
+    ]) {
+      const { code, status } = await rejection(call());
+
+      assert.deepEqual([code, status], ['insufficient_permissions', 403], String(call));
+    }
   });
 });
