@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { SendOink } from 'sendoink';
+import { CALLS, method, WITH_A_TEST_KEY } from '../calls.mjs';
 import { rejection } from '../fake-api.mjs';
 
 const { SENDOINK_LIVE_URL: baseUrl, SENDOINK_LIVE_KEY: key, SENDOINK_LIVE_SENDING_KEY: sendingKey, SENDOINK_LIVE_TEST_KEY: testKey, SENDOINK_LIVE_FROM: from, SENDOINK_LIVE_INBOX: inboxId } = process.env;
@@ -356,21 +357,14 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
   });
 
   test('the sandbox: a test key can do nothing else, and a key that only sends does not read it', async () => {
-    for (const call of [
-      () => tester.emails.cancel(NOBODY),
-      () => tester.emails.reschedule(NOBODY, { scheduled_at: 'in 2 hours' }),
-      () => tester.domains.list(),
-      () => tester.apiKeys.list(),
-      () => tester.webhooks.list(),
-      () => tester.suppressions.list(),
-      () => tester.templates.list(),
-      () => tester.inboxes.list(),
-      () => tester.inboxes.messages.reply(inboxId, NOBODY, { text: 'Hi' }),
-      () => sender.sandbox.emails.list(),
-    ]) {
-      const { code, status } = await rejection(call());
+    const names = Object.keys(CALLS);
 
-      assert.deepEqual([code, status], ['insufficient_permissions', 403], String(call));
+    for (const [client, refused] of [[tester, names.filter((name) => !WITH_A_TEST_KEY.includes(name))], [sender, names.filter((name) => name.startsWith('sandbox.'))]]) {
+      for (const name of refused) {
+        const { code, status } = await rejection(method(client, name)(...CALLS[name][0]));
+
+        assert.deepEqual([code, status], ['insufficient_permissions', 403], name);
+      }
     }
   });
 });

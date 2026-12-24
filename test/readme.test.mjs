@@ -5,6 +5,7 @@ import { createHmac } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as library from 'sendoink';
+import { CALLS, WITH_A_TEST_KEY } from './calls.mjs';
 import { fakeApi, ID, KEY, refusal, rejection, skipWaits } from './fake-api.mjs';
 
 const { SendOink, SendOinkError } = library;
@@ -512,8 +513,8 @@ test('the table of methods has every method of every resource, and no other', ()
 
   // And those for a test key.
   const [, ofEmails, resource] = prose.match(/ A test key can use only (.*?) of `emails`, and `([\w.]+)`\. /);
-  assert.deepEqual(quoted(ofEmails).filter((method) => !methods.includes(`emails.${method}`)), []);
-  assert.ok(methods.includes(`${resource}.list`), resource);
+  const usable = [...quoted(ofEmails).map((method) => `emails.${method}`), ...Object.keys(CALLS).filter((name) => name.startsWith(`${resource}.`))];
+  assert.deepEqual(usable, WITH_A_TEST_KEY);
 });
 
 test('the table of options has every one there is, with the default it has', async (t) => {
