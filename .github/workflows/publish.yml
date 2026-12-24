@@ -1,7 +1,7 @@
 # Publishes a version to npm in two steps. This workflow stages it, by trusted publishing: there is no token anywhere. Then
 # the npm account sendoink approves it with its second factor, and until then nobody can install it. To publish 1.2.3:
 #
-#   1. Put 1.2.3 in package.json, src/version.ts and CHANGELOG.md, and merge it into main.
+#   1. Put 1.2.3 in package.json, package-lock.json, src/version.ts and CHANGELOG.md, and merge it into main.
 #   2. Tag that commit v1.2.3, and push the tag.
 #   3. Make the package yourself: the same commit gives the same bytes, on Windows as on Linux, so the shasum this prints
 #      is the one npm has to show. It stops at a tag that is not on main, before it runs anything that came with it.

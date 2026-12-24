@@ -43,8 +43,10 @@ test('the CommonJS build works like the other', async (t) => {
 });
 
 test('the version it says is the one it is published with', () => {
-  assert.equal(VERSION, manifest.version);
-  assert.ok(read('CHANGELOG.md').includes(`## ${manifest.version}`));
+  const lock = JSON.parse(read('package-lock.json'));
+
+  assert.deepEqual([VERSION, lock.version, lock.packages[''].version], Array(3).fill(manifest.version));
+  assert.ok(read('CHANGELOG.md').includes(`\n## ${manifest.version}\n`));
 });
 
 test('it needs nothing at run time, and nothing runs when it is installed', () => {
