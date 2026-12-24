@@ -4,7 +4,7 @@ import type { RequestOptions, Transport } from '../transport.js';
 import type { Email } from './emails.js';
 import type { ReceivedAttachment } from './inboxes.js';
 
-/** An email sent with a test key, as lists have it. It went to nobody: `status` is what would have become of it. */
+/** An email sent with a test key, as `list()` returns it. Nobody received it: `status` is what would have happened. */
 export interface TestEmail extends Email {
   test: true;
 }
@@ -18,19 +18,19 @@ export interface TestEmailEvent {
 export interface TestEmailWithContent extends TestEmail {
   text: string | null;
   html: string | null;
-  /** Whether `text` or `html` has only its first 2 MB here. `raw()` has the whole email. */
+  /** Whether `text` or `html` has only its first 2 MB here. `raw()` returns the whole email. */
   is_truncated: boolean;
   attachments: ReceivedAttachment[];
-  /** What would have happened to it, oldest first. The recipient decides: an email to `bounced@sandbox.sendoink.com` bounces. */
+  /** What would have happened, oldest first. The recipient decides: an email to `bounced@sandbox.sendoink.com` bounces. */
   events: TestEmailEvent[];
 }
 
 export interface TestEmailQuery extends Omit<PageQuery, 'before'> {
-  /** Only those to this address, in To, Cc or Bcc. */
+  /** Only emails to this address, in `to`, `cc` or `bcc`. */
   to?: string;
-  /** Only those with this text in the subject, in upper or lower case. */
+  /** Only emails with this text in the subject, in upper or lower case. */
   subject?: string;
-  /** Only those created at this time or later: a Date, or an ISO 8601 text with its zone. */
+  /** Only emails created at this time or later: a `Date`, or an ISO 8601 time with its time zone. */
   since?: Date | string;
 }
 
@@ -41,17 +41,17 @@ export class SandboxEmails {
     this.#transport = transport;
   }
 
-  /** Lists the test emails, newest first, a page at a time. */
+  /** Returns one page of the test emails, newest first. */
   async list(page?: TestEmailQuery, options?: RequestOptions): Promise<Page<TestEmail>> {
     return this.#transport.request({ method: 'GET', path: `/sandbox/emails${query(page, ['to', 'subject', 'since', 'limit', 'after'])}`, answer: 'page', repeatable: true }, options);
   }
 
-  /** Every test email, page after page. */
+  /** Gives you every test email, newest first, and requests each page only when you get to it. */
   listAll(page?: TestEmailQuery, options?: RequestOptions): AsyncGenerator<TestEmail, void, undefined> {
     return everyItem(page, (query) => this.list(query, options));
   }
 
-  /** Reads one test email: its text, HTML, attachments and events. */
+  /** Returns a test email with its text, HTML, attachments and events. */
   async get(id: string, options?: RequestOptions): Promise<TestEmailWithContent> {
     return this.#transport.request({ method: 'GET', path: path`/sandbox/emails/${id}`, answer: 'id', repeatable: true }, options);
   }
@@ -79,7 +79,7 @@ export class SandboxEmails {
 }
 
 export class Sandbox {
-  /** The emails sent with a test key, for your tests to read. Reading them takes a test key, or one with full access. */
+  /** The emails sent with a test key, for your tests to read. Needs a test key, or a key with full access. */
   readonly emails: SandboxEmails;
 
   constructor(transport: Transport) {

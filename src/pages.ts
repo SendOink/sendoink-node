@@ -1,22 +1,22 @@
 import { refused, SendOinkError } from './errors.js';
 
-/** A list that comes all at once. */
+/** A whole list, returned at once. */
 export interface List<Item> {
   data: Item[];
 }
 
 /** One page of a list, newest first. */
 export interface Page<Item> extends List<Item> {
-  /** Whether there is more past this page. */
+  /** Whether there are more items after this page. */
   has_more: boolean;
 }
 
 export interface PageQuery {
-  /** How many a page has: 1 to 100, 50 when left out. */
+  /** How many items to return, from 1 to 100. 50 when left out. */
   limit?: number;
-  /** The id of the last item of the page before. */
+  /** The id of the last item of the previous page. Returns the items after it. */
   after?: string;
-  /** The id of the first item of the page after. Not with `after`. */
+  /** The id of the first item of the next page. Returns the items before it. Not together with `after`. */
   before?: string;
 }
 

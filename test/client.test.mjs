@@ -170,7 +170,12 @@ test('an option the client does not know is refused, and what it holds is not re
 test('a browser is refused, saying why, unless told that it is meant', (t) => {
   setUp(t, 'window', { document: {} });
 
-  assert.throws(() => new SendOink(KEY), misconfigured(/does not run in a browser.*could read your API key/));
+  assert.throws(
+    () => new SendOink(KEY),
+    misconfigured(
+      'SendOink does not run in a browser: anybody who opens the page could read your API key, and send email as you. Call it from your server. If only you can open the page, set dangerouslyAllowBrowser to true, and baseUrl to a server of your own: the API takes no calls from a page.',
+    ),
+  );
   assert.throws(() => new SendOink(KEY, { dangerouslyAllowBrowser: 'yes' }), misconfigured(/browser/));
   assert.ok(new SendOink(KEY, { dangerouslyAllowBrowser: true }));
 });

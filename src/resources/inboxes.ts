@@ -7,24 +7,24 @@ import type { AcceptedEmail, Attachment, EmailBody, ScheduledTime } from './emai
 export interface Inbox {
   id: string;
   address: string;
-  /** The address before the @. */
+  /** The part of the address before the @. */
   username: string;
   display_name: string | null;
-  /** Since when it is past your plan's limits, and neither sends nor receives. */
+  /** Since when the inbox neither sends nor receives, because it is past your plan's limits. */
   frozen_at: string | null;
-  /** Until when it takes no mail, after far more of it than it can keep. */
+  /** Until when the inbox receives nothing, because far more mail arrived than it can keep. */
   paused_until: string | null;
   created_at: string;
 }
 
 export interface NewInbox {
-  /** The address before the @. One is made up when left out. */
+  /** The part of the address before the @. SendOink makes one up when left out. */
   username?: string;
   display_name?: string;
 }
 
 export interface ReceivedAttachment {
-  /** Its place in the email, which `attachment()` takes. */
+  /** Its number in the email, which `attachment()` takes. */
   index: number;
   filename: string;
   content_type: string;
@@ -33,11 +33,11 @@ export interface ReceivedAttachment {
   inline: boolean;
 }
 
-/** A received email as lists have it. What the sender wrote is untrusted. */
+/** A received email, as `list()` returns it. Treat it as untrusted: a stranger wrote it. */
 export interface ReceivedMessage {
   id: string;
   inbox_id: string;
-  /** null for an email that named no sender. */
+  /** `null` for an email that names no sender. */
   from: string | null;
   to: string[];
   subject: string | null;
@@ -47,20 +47,20 @@ export interface ReceivedMessage {
   /** Whether it really came from the domain in its `from`. */
   is_sender_verified: boolean;
   /**
-   * Whether SendOink read what is inside. `false` for an email it could not read, which is rare, and for one whose content was
-   * not kept: its text, its attachments and most of its addresses are empty then, whatever it holds.
+   * Whether SendOink read what is in the email. `false` for one whose content was not kept, and, rarely, for one that could
+   * not be read. Its text, its attachments and most of its addresses are then empty here, whatever the email has.
    */
   is_parsed: boolean;
-  /** Why its content was not kept. */
+  /** Why the content was not kept. `null` if it was. */
   blocked_reason: 'virus' | 'quota_exceeded' | 'storage_full' | 'inbox_frozen' | null;
   size_bytes: number;
   received_at: string;
 }
 
-/** `none`: the sender's domain gave nothing to check it by. `unknown`: the check gave no answer. */
+/** `none`: the sender's domain publishes nothing to check the email by. `unknown`: the check gave no result. */
 export type Verdict = 'pass' | 'fail' | 'none' | 'unknown';
 
-/** A received email with its content, which is untrusted: never show its HTML outside a sandbox. */
+/** A received email with its content. Treat it as untrusted: a stranger wrote it. Never show its HTML outside a sandbox. */
 export interface ReceivedMessageWithContent extends ReceivedMessage {
   cc: string[];
   reply_to: string[];
@@ -68,13 +68,13 @@ export interface ReceivedMessageWithContent extends ReceivedMessage {
   message_id: string | null;
   text: string | null;
   html: string | null;
-  /** Whether the email has more than what is here, such as a text or an HTML over 2 MB. `raw()` has all of it. */
+  /** Whether the email has more than is here, such as text or HTML of over 2 MB. `raw()` returns the whole email. */
   is_truncated: boolean;
   attachments: ReceivedAttachment[];
   verdicts: Record<'spam' | 'virus' | 'spf' | 'dkim' | 'dmarc', Verdict | null>;
 }
 
-/** The recipient, the subject and the thread come from the email it answers. */
+/** A reply. Its recipient, subject and thread come from the email that it replies to. */
 export type Reply = EmailBody &
   Misplaced & {
     attachments?: readonly Attachment[];
@@ -88,22 +88,22 @@ export class InboxMessages {
     this.#transport = transport;
   }
 
-  /** Lists an inbox's mail, newest first, a page at a time. */
+  /** Returns one page of the emails that an inbox received, newest first. */
   async list(inboxId: string, page?: Omit<PageQuery, 'before'>, options?: RequestOptions): Promise<Page<ReceivedMessage>> {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages` + query(page, ['limit', 'after']), answer: 'page', repeatable: true }, options);
   }
 
-  /** Every email of an inbox, page after page. */
+  /** Gives you every email that an inbox received, newest first, and requests each page only when you get to it. */
   listAll(inboxId: string, page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<ReceivedMessage, void, undefined> {
     return everyItem(page, (query) => this.list(inboxId, query, options));
   }
 
-  /** Reads one email: its text, HTML, attachments and checks. */
+  /** Returns a received email with its text, HTML, attachments and checks. */
   async get(inboxId: string, messageId: string, options?: RequestOptions): Promise<ReceivedMessageWithContent> {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Answers an email, in its thread. Only to a verified sender, or to somebody of your team. */
+  /** Replies to an email, in its thread: only to a verified sender or a member of your team, and never to spam. */
   async reply(inboxId: string, messageId: string, reply: Reply, options?: SendOptions): Promise<AcceptedEmail> {
     return this.#transport.send(
       () => ({
@@ -134,7 +134,7 @@ export class InboxMessages {
 export class Inboxes {
   readonly #transport: Transport;
 
-  /** The mail an inbox received. */
+  /** The emails that an inbox received. */
   readonly messages: InboxMessages;
 
   constructor(transport: Transport) {
@@ -142,21 +142,22 @@ export class Inboxes {
     this.messages = new InboxMessages(transport);
   }
 
-  /** Lists every inbox, newest first. */
+  /** Returns every inbox, newest first. */
   async list(options?: RequestOptions): Promise<List<Inbox>> {
     return this.#transport.request({ method: 'GET', path: '/inboxes', answer: 'list', repeatable: true }, options);
   }
 
-  /** Makes an inbox, or brings back one your team deleted, empty. */
+  /** Creates an inbox. With the `username` of one that your team deleted, it brings that inbox back, empty. */
   async create(inbox?: NewInbox, options?: RequestOptions): Promise<Inbox> {
     return this.#transport.request({ method: 'POST', path: '/inboxes', body: inbox ?? {}, answer: 'id', repeatable: false }, options);
   }
 
+  /** Returns an inbox, without its emails. */
   async get(id: string, options?: RequestOptions): Promise<Inbox> {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${id}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Deletes an inbox and all of its mail. The address stays your team's. */
+  /** Deletes an inbox and all of its emails. The address stays your team's. */
   async delete(id: string, options?: RequestOptions): Promise<{ id: string; deleted: true }> {
     return this.#transport.request({ method: 'DELETE', path: path`/inboxes/${id}`, answer: 'id', repeatable: true }, options);
   }

@@ -1,6 +1,6 @@
 // What people write, which has to compile.
 import { SendOink, SendOinkError, verifyWebhook } from 'sendoink';
-import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, ReceivedMessageWithContent, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData, WebhookEventType } from 'sendoink';
+import type { ApiErrorCode, Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, ReceivedMessageWithContent, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData, WebhookEventType } from 'sendoink';
 
 const fetchOfMine: FetchLike = (url, init) => fetch(url, init);
 
@@ -140,6 +140,33 @@ export async function catches(): Promise<number | undefined> {
 
   return undefined;
 }
+
+// All of the API's codes: with one missing from the type, or one too many, this does not compile.
+export const codes: Record<ApiErrorCode, true> = {
+  missing_api_key: true,
+  invalid_api_key: true,
+  invalid_setup_code: true,
+  insufficient_permissions: true,
+  recipient_not_allowed: true,
+  sending_paused: true,
+  sender_frozen: true,
+  not_found: true,
+  method_not_allowed: true,
+  idempotency_key_reused: true,
+  webhook_inactive: true,
+  email_not_scheduled: true,
+  suppression_locked: true,
+  invalid_body: true,
+  payload_too_large: true,
+  validation_error: true,
+  rate_limit_exceeded: true,
+  daily_quota_exceeded: true,
+  monthly_quota_exceeded: true,
+  plan_limit_reached: true,
+  internal_error: true,
+  service_unavailable: true,
+  http_error: true,
+};
 
 export async function receives(request: Request): Promise<string | null> {
   const event = await verifyWebhook(await request.text(), request.headers, 'whsec_...');

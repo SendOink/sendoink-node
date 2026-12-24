@@ -11,22 +11,23 @@ import { Webhooks } from './resources/webhooks.js';
 import { maxRetriesOf, timeoutOf, Transport, type FetchLike } from './transport.js';
 
 export interface SendOinkOptions {
-  /** Where the API is. `https://api.sendoink.com` when left out. */
+  /** The address of the API. `https://api.sendoink.com` when left out. */
   baseUrl?: string;
-  /** The milliseconds each try may take, its answer included. 30,000 when left out. */
+  /** How long each try may take, in milliseconds. 30,000 when left out. */
   timeout?: number;
-  /** How many times to try again what may be tried again: 0 to 10, 2 when left out. */
+  /** How many times to try again, from 0 to 10. 2 when left out. */
   maxRetries?: number;
-  /** A fetch of yours, for a proxy or for tests. The runtime's when left out. */
+  /** A `fetch` of your own, for a proxy or for tests. The global `fetch` when left out. */
   fetch?: FetchLike;
   /**
-   * Lets the library run in a browser. Whoever opens the page can then read the key, and send email as you.
+   * Lets the library run in a web page, where anybody who opens it can read the key, and send email as you. The API takes no
+   * calls from a page, so `baseUrl` has to be a server of your own.
    */
   dangerouslyAllowBrowser?: boolean;
 }
 
 /**
- * SendOink's API. Make one with your key, or with none to read it from SENDOINK_API_KEY.
+ * The client of the SendOink API. Without a key, it reads the one in the environment variable `SENDOINK_API_KEY`.
  */
 export class SendOink {
   readonly emails: Emails;
@@ -47,7 +48,7 @@ export class SendOink {
 
     if (isBrowser() && dangerouslyAllowBrowser !== true) {
       throw misconfigured(
-        'SendOink does not run in a browser: whoever opens the page could read your API key, and send email as you. Call it from your server. If the page is yours alone, set dangerouslyAllowBrowser to true.',
+        'SendOink does not run in a browser: anybody who opens the page could read your API key, and send email as you. Call it from your server. If only you can open the page, set dangerouslyAllowBrowser to true, and baseUrl to a server of your own: the API takes no calls from a page.',
       );
     }
 

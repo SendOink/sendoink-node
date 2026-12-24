@@ -4,30 +4,31 @@ import { known, objectOrNothing } from './given.js';
 import { VERSION } from './version.js';
 
 /**
- * What any call takes besides its own arguments.
+ * What every method takes in its last argument.
  */
 export interface RequestOptions {
-  /** Ends the call, its retries too. It then rejects with the signal's reason. */
+  /** Aborts the call and its retries. The call then rejects with the signal's own reason. */
   signal?: AbortSignal;
-  /** The milliseconds each try may take, its answer included. The client's when left out. */
+  /** How long each try may take, in milliseconds. The client's `timeout` when left out. */
   timeout?: number;
-  /** How many times to try again. The client's when left out. */
+  /** How many times to try again, from 0 to 10. The client's `maxRetries` when left out. */
   maxRetries?: number;
 }
 
 /**
- * What a call that sends takes.
+ * What a method that sends email takes in its last argument.
  */
 export interface SendOptions extends RequestOptions {
   /**
-   * 1 to 256 visible ASCII characters that name this email in your system, such as `order-1042-receipt`: sent twice with
-   * the same key within 30 days, it goes out once. SendOink forgets a key with its email, and the same one sends again
-   * after that. When left out, the library makes one for the retries of this call alone. After any error of a send,
-   * sending it again with `error.idempotencyKey` within those days is safe, and it is the only safe way.
+   * A name of your own for this email, such as `order-1042-receipt`: 1 to 256 visible ASCII characters, without spaces. For
+   * 30 days, the same key never sends a second email, even if your code runs twice. After that, it sends the email again.
+   * When left out, the library makes a key for this call and its retries. To send an email again after an error, pass
+   * `error.idempotencyKey`: within those 30 days that is safe, and it is the only safe way.
    */
   idempotencyKey?: string | undefined;
 }
 
+/** A function that sends a request, as the global `fetch` does. */
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface TransportSettings {

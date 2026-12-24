@@ -9,9 +9,9 @@ export interface Misplaced {
   scheduledAt?: never;
   /** Resend's library turns a component into HTML. Here, render it yourself and pass `html`. */
   react?: never;
-  /** An option of the call, in the argument after the email. */
+  /** An option, not a field of the email: pass it in the argument after the email. */
   idempotencyKey?: never;
-  /** An option of the call, in the argument after the email: write `idempotencyKey`. */
+  /** An option, not a field of the email: pass `idempotencyKey` in the argument after the email. */
   idempotency_key?: never;
 }
 

@@ -22,10 +22,10 @@ export interface DomainRecord {
   type: 'TXT' | 'CNAME';
   name: string;
   value: string;
-  /** Whether the domain needs it to be verified. */
+  /** Whether the domain cannot be verified without this record. */
   required: boolean;
   status: 'not_started' | 'pending' | 'verified' | 'failed';
-  /** What is wrong with it, and how to put it right. */
+  /** What is wrong with the record, and how to fix it. */
   problem: { code: DnsProblemCode; message: string } | null;
   found: string | string[] | null;
   last_checked_at: string | null;
@@ -41,7 +41,7 @@ export interface Domain {
   click_tracking: boolean;
   verified_at: string | null;
   last_checked_at: string | null;
-  /** Since when it is past your plan's limits and sends nothing. */
+  /** Since when the domain sends nothing, because it is past your plan's limits. */
   frozen_at: string | null;
   created_at: string;
 }
@@ -51,9 +51,9 @@ export interface DomainWithRecords extends Domain {
 }
 
 export interface DomainTracking {
-  /** Count opens with a one-pixel image. */
+  /** Whether to count opens, with a one-pixel image. */
   open_tracking?: boolean;
-  /** Count clicks, by sending the links through SendOink's link domain. */
+  /** Whether to count clicks, by leading each link through SendOink's link domain. */
   click_tracking?: boolean;
 }
 
@@ -63,12 +63,12 @@ export interface NewDomain extends DomainTracking {
   return_path?: string;
 }
 
-/** Where whoever manages the domain's DNS lets their provider add its records. */
+/** A link to the domain's DNS provider, where whoever manages the DNS adds the records with one click. */
 export interface ConnectLink {
-  /** Whether the provider can. When it cannot, copy the records by hand. */
+  /** Whether the DNS provider can add the records. If not, copy them by hand. */
   supported: boolean;
   dns_provider: string | null;
-  /** One link, or none. Give it only to whoever manages the domain's DNS. */
+  /** One link, or none. Give it only to whoever manages the domain's DNS: it can also take the domain from your team. */
   links: { purpose: 'mail'; url: string }[];
 }
 
@@ -79,37 +79,37 @@ export class Domains {
     this.#transport = transport;
   }
 
-  /** Lists every domain, newest first, without its records. */
+  /** Returns every domain, newest first, without the DNS records. */
   async list(options?: RequestOptions): Promise<List<Domain>> {
     return this.#transport.request({ method: 'GET', path: '/domains', answer: 'list', repeatable: true }, options);
   }
 
-  /** Adds a domain. The answer has the records to publish. */
+  /** Adds a domain, and returns it with the DNS records to publish. */
   async create(domain: NewDomain, options?: RequestOptions): Promise<DomainWithRecords> {
     return this.#transport.request({ method: 'POST', path: '/domains', body: domain, answer: 'id', repeatable: false }, options);
   }
 
-  /** Reads a domain, its records and their problems. */
+  /** Returns a domain with its DNS records, and what is wrong with each. */
   async get(id: string, options?: RequestOptions): Promise<DomainWithRecords> {
     return this.#transport.request({ method: 'GET', path: path`/domains/${id}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Turns open and click tracking on or off, for the emails sent from then on. */
+  /** Turns open and click tracking on or off, for the emails that you send from then on. */
   async update(id: string, tracking: DomainTracking, options?: RequestOptions): Promise<DomainWithRecords> {
     return this.#transport.request({ method: 'PATCH', path: path`/domains/${id}`, body: tracking, answer: 'id', repeatable: true }, options);
   }
 
-  /** Checks its DNS records now. */
+  /** Checks the domain's DNS records now, and returns what it found. */
   async verify(id: string, options?: RequestOptions): Promise<DomainWithRecords> {
     return this.#transport.request({ method: 'POST', path: path`/domains/${id}/verify`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Gives the link that adds its records with one click, when its DNS provider can. */
+  /** Returns a link that adds the DNS records with one click, if the domain's DNS provider supports it. */
   async connectLink(id: string, options?: RequestOptions): Promise<ConnectLink> {
     return this.#transport.request({ method: 'GET', path: path`/domains/${id}/connect-link`, answer: 'object', repeatable: true }, options);
   }
 
-  /** Deletes a domain, and the API keys restricted to it. */
+  /** Deletes a domain and the API keys that are restricted to it. */
   async delete(id: string, options?: RequestOptions): Promise<{ id: string; deleted: true }> {
     return this.#transport.request({ method: 'DELETE', path: path`/domains/${id}`, answer: 'id', repeatable: true }, options);
   }

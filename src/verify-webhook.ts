@@ -2,7 +2,7 @@ import { bytesOf } from './encoding.js';
 import { SendOinkError } from './errors.js';
 import type { WebhookEvent } from './events.js';
 
-/** The headers of a request: a `Headers`, or an object as Node, Express and the like have them. */
+/** The headers of a request: a `Headers` object, or a plain object, as in Node.js and Express. */
 export type WebhookHeaders = { get(name: string): string | null } | Readonly<Record<string, string | readonly string[] | undefined>>;
 
 /** How far from now, in seconds, the time of a request may be. Past it, it may be an old one sent again. */
@@ -15,9 +15,12 @@ const SHORTEST_KEY = 24;
 const MOST_SIGNATURES = 5;
 
 /**
- * Checks that a request came from SendOink, and gives the event in it. Rejects with a `SendOinkError` when it did not.
+ * Checks that a request came from SendOink, and returns the event in it. Do not forget the `await`: without it, nothing is
+ * checked.
  *
- * The payload is the body exactly as it arrived, a text or bytes: parsed and written again, its bytes are others.
+ * Pass the body exactly as it arrived, as text or bytes, before anything parses it, and the signing secret of this endpoint.
+ * If the request does not pass the check, it throws a `SendOinkError` whose `code` starts with `webhook_`. A genuine request
+ * fails too when this server's clock is more than 5 minutes off, or the secret is of another endpoint.
  */
 export async function verifyWebhook(payload: string | Uint8Array | ArrayBuffer, headers: WebhookHeaders, secret: string): Promise<WebhookEvent> {
   const key = keyOf(secret);

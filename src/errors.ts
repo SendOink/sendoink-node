@@ -1,9 +1,10 @@
 /**
- * The codes the API answers with. A code never changes its meaning: https://sendoink.com/docs/errors
+ * The codes of the API's errors. A code never changes its meaning: https://sendoink.com/docs/errors
  */
 export type ApiErrorCode =
   | 'missing_api_key'
   | 'invalid_api_key'
+  | 'invalid_setup_code'
   | 'insufficient_permissions'
   | 'recipient_not_allowed'
   | 'sending_paused'
@@ -26,29 +27,35 @@ export type ApiErrorCode =
   | 'http_error';
 
 /**
- * The codes of what went wrong on this side, or on the way.
+ * The library's own codes: something is wrong with the call, no valid response came back from the API, or a request that you
+ * received did not pass the webhook check.
  */
 export type LibraryErrorCode =
-  /** The library was set up wrong: no key, an address that is not HTTPS, a browser. */
+  /** The client is set up wrong: no API key, a `baseUrl` that is not HTTPS, or a browser. */
   | 'invalid_configuration'
-  /** The call was refused before anything was sent, such as an empty id. */
+  /** The library refused the call before it sent anything, such as one with an empty id. */
   | 'invalid_request'
-  /** No answer came: the network, the name or the connection failed. */
+  /** No response came: the API could not be reached, or the connection was cut. */
   | 'connection_failed'
-  /** No whole answer came within the timeout. */
+  /** No complete response came within the timeout. */
   | 'timeout'
-  /** An answer came, and it is not one of the API's: something else on the way wrote it, or it was cut short. */
+  /** A response came, but not from the API: something in between wrote it, or it was cut short. */
   | 'invalid_response'
-  /** The answer led to another address, and the key is never sent there. */
+  /** The response was a redirect. The library does not follow it, because your key would go to another address. */
   | 'unexpected_redirect'
+  /** The secret passed to `verifyWebhook()` is missing or malformed, which is a mistake on this server. */
   | 'webhook_secret_invalid'
+  /** The request does not have the headers of a webhook of SendOink. */
   | 'webhook_headers_missing'
+  /** The time of the webhook is more than 5 minutes off. A genuine one fails too when this server's clock is wrong. */
   | 'webhook_timestamp_invalid'
+  /** No signature matches. A genuine one fails too with the secret of another endpoint, or a body that was changed. */
   | 'webhook_signature_invalid'
+  /** The body was parsed before the check, or what is in it is not an event. */
   | 'webhook_body_invalid';
 
 /**
- * Every code an error may have. The API may gain a code before this library knows it, so any text is taken.
+ * Every code that an error may have. The API may have codes newer than this library, so any other string is possible too.
  */
 export type SendOinkErrorCode = ApiErrorCode | LibraryErrorCode | (string & {});
 
@@ -61,34 +68,35 @@ export interface SendOinkErrorDetails {
 }
 
 /**
- * What every call rejects with, whether the API refused it or it never got there. Branch on `code`. Only a call that you
- * end with a signal rejects with something else: the signal's own reason.
+ * What every method throws when something goes wrong: the API returned an error, a 4xx or a 5xx; no valid response came back
+ * from it; the call itself is wrong, and nothing was sent; or a request that you received did not pass the webhook check.
+ * `code` says which. If you abort a call with `signal`, it rejects with the signal's own reason instead.
  */
 export class SendOinkError extends Error {
   override readonly name = 'SendOinkError';
 
-  /** What went wrong. */
+  /** What went wrong: one of the API's codes, or one of the library's own. */
   readonly code: SendOinkErrorCode;
 
-  /** The HTTP status, when the API answered. */
+  /** The HTTP status, if there was a response. */
   readonly status: number | undefined;
 
-  /** With `validation_error`: each field, and what is wrong with it. */
+  /** For `validation_error`: each field, and what is wrong with it. */
   readonly fields: Record<string, string[]> | undefined;
 
-  /** The seconds to wait before trying again, when the API said how many. */
+  /** How many seconds to wait, if the API said. */
   readonly retryAfter: number | undefined;
 
   /**
-   * The key the email was sent with, given or made by the library. After any error of a send, sending it again with this
-   * key is safe for 30 days, and it is the only safe way.
+   * The key the email was sent with: yours, or the one that the library made. To send the email again, always use this key.
+   * Within 30 days that is safe after any error, and it is the only safe way.
    */
   readonly idempotencyKey: string | undefined;
 
   /**
-   * Whether it may have been done all the same: one of the tries ended with nobody knowing (no answer in time, a cut
-   * connection, a 5xx, an answer that cannot be read), and none after it was accepted. `code` is of the last try alone: a
-   * `rate_limit_exceeded` may come after an email that left.
+   * `true` if the call may have worked anyway: one of its tries got no response, a 5xx, a redirect or a response that cannot
+   * be read, and no later try was accepted. `code` describes only the last try: a `rate_limit_exceeded` may come after a try
+   * that sent the email. Never `true` for a call that only reads.
    */
   readonly outcomeUnknown: boolean;
 

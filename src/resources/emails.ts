@@ -17,7 +17,7 @@ interface AttachmentFields {
   filename: string;
   /** Taken from the filename when left out. */
   content_type?: string;
-  /** For an image the HTML shows with `cid:` and this id. */
+  /** For an image in the HTML: `<img src="cid:logo">` shows the attachment whose `content_id` is `logo`. */
   content_id?: string;
   /** Resend's spelling: write `content_type`. */
   contentType?: never;
@@ -25,13 +25,13 @@ interface AttachmentFields {
   contentId?: never;
 }
 
-/** A file with its content: bytes, or a text already in base64. */
+/** A file with its content: bytes, or text that is already in base64. */
 export interface AttachedFile extends AttachmentFields {
   content: string | Uint8Array | ArrayBuffer;
   path?: never;
 }
 
-/** A file by its public `https://` address, which SendOink fetches while the call waits. */
+/** A file at a public `https://` URL, which SendOink downloads while the call waits. */
 export interface LinkedFile extends AttachmentFields {
   path: string;
   content?: never;
@@ -39,30 +39,30 @@ export interface LinkedFile extends AttachmentFields {
 
 export type Attachment = AttachedFile | LinkedFile;
 
-/** What it says: `html`, `text` or both. SendOink writes the text from the HTML when there is none. */
+/** The content: `html`, `text` or both. Without `text`, SendOink makes it from the HTML. */
 export type EmailBody = { html: string; text?: string } | { html?: string; text: string };
 
-/** A Date, an ISO 8601 text with its zone, or words such as `in 2 hours` or `tomorrow at 9am ET`. */
+/** A `Date`, an ISO 8601 time with its time zone, or words such as `in 2 hours` or `tomorrow at 9am ET`. */
 export type ScheduledTime = Date | string;
 
 interface EmailFields extends Misplaced {
-  /** Up to 50 recipients, To, Cc and Bcc together. */
+  /** Up to 50 recipients, counting `to`, `cc` and `bcc` together. */
   to: Addresses;
   cc?: Addresses;
   bcc?: Addresses;
   reply_to?: Addresses;
   /** Headers of your own, such as `{ 'X-Entity-Ref-ID': 'order-1042' }`. */
   headers?: Record<string, string>;
-  /** Labels that come back in every webhook about the email. */
+  /** Labels of your own, which come with every webhook about the email. */
   tags?: readonly Tag[];
-  /** When to send it, up to 30 days ahead. At once when left out. */
+  /** When to send the email, up to 30 days ahead. Right away when left out. */
   scheduled_at?: ScheduledTime;
 }
 
-/** An email that says everything itself. */
+/** An email with its own sender, subject and content. */
 export type WrittenEmail = EmailFields &
   EmailBody & {
-    /** `Acme <hello@acme.com>`, on a verified domain of your team, or one of its inboxes. */
+    /** The sender, such as `Acme <hello@acme.com>`: on a verified domain of your team, or one of your team's inboxes. */
     from: string;
     subject: string;
     template?: never;
@@ -71,28 +71,28 @@ export type WrittenEmail = EmailFields &
 /** An email made from a published template. */
 export type TemplatedEmail = EmailFields & {
   template: {
-    /** The template's id or its alias. */
+    /** The id or the alias of the template. */
     id: string;
-    /** A value for each variable. null asks for its fallback. */
+    /** A value for each variable of the template. `null` stands for the variable's fallback value. */
     variables?: Record<string, string | number | null>;
   };
-  /** The template's when left out. */
+  /** The template's own when left out. */
   from?: string;
-  /** The template's when left out. */
+  /** The template's own when left out. */
   subject?: string;
   html?: never;
   text?: never;
 };
 
-/** An email of a batch, which takes no attachments. */
+/** An email in a batch. A batch takes no attachments. */
 export type BatchEmail = (WrittenEmail | TemplatedEmail) & { attachments?: never };
 
 export type NewEmail = (WrittenEmail | TemplatedEmail) & { attachments?: readonly Attachment[] };
 
-/** An email the API accepted. Accepted is not delivered: follow it with `emails.get()` or webhooks. */
+/** An email that the API accepted. Accepted does not mean delivered: `emails.get()` and webhooks tell you what happened. */
 export interface AcceptedEmail {
   id: string;
-  /** When it goes out, for a scheduled one. */
+  /** When it will be sent, if it is scheduled. */
   scheduled_at?: string;
 }
 
@@ -109,7 +109,7 @@ export type EmailStatus =
   | 'suppressed'
   | 'canceled';
 
-/** An email you sent and where it stands, never what it says. */
+/** An email that you sent, and where it stands. Its content is never returned. */
 export interface Email {
   id: string;
   from: string;
@@ -120,13 +120,13 @@ export interface Email {
   subject: string;
   status: EmailStatus;
   tags: Tag[];
-  /** The template it was made from. */
+  /** The template it was made from, if any. */
   template_id: string | null;
   created_at: string;
-  /** When it goes out, or went. null for one sent at once. */
+  /** When a scheduled email will be sent, or was. `null` for one that was sent right away. */
   scheduled_at: string | null;
   sent_at: string | null;
-  /** `true` for an email sent with a test key, which went to nobody. Missing in every other. */
+  /** `true` for an email sent with a test key, which nobody received. No other email has this field. */
   test?: true;
 }
 
@@ -154,7 +154,7 @@ export class Emails {
     return this.#transport.send(() => ({ path: '/emails', body: sendable(email, 'emails.send(email, { idempotencyKey })'), answer: 'id' }), options);
   }
 
-  /** Sends up to 100 emails, all of them or none. The ids come in the order of the list. */
+  /** Sends up to 100 emails: either all of them are accepted, or none is. The ids are in the order of the list. */
   async batch(emails: readonly BatchEmail[], options?: SendOptions): Promise<{ data: AcceptedEmail[] }> {
     return this.#transport.send(() => {
       if (!Array.isArray(emails)) {
@@ -165,7 +165,7 @@ export class Emails {
     }, options);
   }
 
-  /** Reads where an email stands. */
+  /** Returns an email and where it stands. */
   async get(id: string, options?: RequestOptions): Promise<Email> {
     return this.#transport.request({ method: 'GET', path: path`/emails/${id}`, answer: 'id', repeatable: true }, options);
   }
@@ -175,7 +175,7 @@ export class Emails {
     return this.#transport.request({ method: 'PATCH', path: path`/emails/${id}`, body: to, answer: 'id', repeatable: true }, options);
   }
 
-  /** Cancels a scheduled email, for good. Canceling it twice gives the same answer. */
+  /** Cancels a scheduled email for good. Canceling it again returns the same. */
   async cancel(id: string, options?: RequestOptions): Promise<CanceledEmail> {
     return this.#transport.request({ method: 'POST', path: path`/emails/${id}/cancel`, answer: 'id', repeatable: true }, options);
   }

@@ -5,29 +5,30 @@ import type { RequestOptions, Transport } from '../transport.js';
 export interface ApiKey {
   id: string;
   name: string;
-  /** `setup` is the key of an AI agent that is setting the team up, for an hour. */
+  /** `setup` is the key of an AI agent that sets your team up. It works for an hour. */
   permission: 'full_access' | 'sending_access' | 'setup';
-  /** The only domain it sends from. */
+  /** The only domain that the key may send from. `null` if it is not restricted to one. */
   domain_id: string | null;
-  /** Its first characters, to tell keys apart. */
+  /** The first characters of the key, to tell keys apart. */
   token_start: string;
   last_used_at: string | null;
-  /** When it stops by itself. */
+  /** When the key stops working by itself. `null` if it does not. */
   expires_at: string | null;
   created_at: string;
 }
 
-/** A key just made, with the key itself: this once, and never again. */
+/** A new key, with the key itself. */
 export interface CreatedApiKey extends ApiKey {
+  /** The key itself. Store it now: no other call returns it. */
   token: string;
 }
 
 export type NewApiKey =
   | {
       name: string;
-      /** What it may do. Only send, when left out. */
+      /** What the key may do. When left out, it can only send email. */
       permission?: 'sending_access';
-      /** Hold it to one domain. */
+      /** Restricts the key to this domain: it may send from no other. */
       domain_id?: string;
     }
   | { name: string; permission: 'full_access'; domain_id?: never };
@@ -39,22 +40,22 @@ export class ApiKeys {
     this.#transport = transport;
   }
 
-  /** Lists the active keys, newest first, a page at a time. Never the keys themselves. */
+  /** Returns one page of the active keys, newest first, never with the keys themselves. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<ApiKey>> {
     return this.#transport.request({ method: 'GET', path: `/api-keys${query(page, PAGE)}`, answer: 'page', repeatable: true }, options);
   }
 
-  /** Every active key, page after page: `for await (const key of sendoink.apiKeys.listAll())`. */
+  /** Gives you every active key, newest first, and requests each page only when you get to it. */
   listAll(page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<ApiKey, void, undefined> {
     return everyItem(page, (query) => this.list(query, options));
   }
 
-  /** Makes a key. The key itself is in `token`, this once. */
+  /** Creates a key. The key itself is in `token`, and no other call returns it. */
   async create(key: NewApiKey, options?: RequestOptions): Promise<CreatedApiKey> {
     return this.#transport.request({ method: 'POST', path: '/api-keys', body: key, answer: 'id', repeatable: false }, options);
   }
 
-  /** Stops a key at once. */
+  /** Revokes a key, which stops working right away. */
   async revoke(id: string, options?: RequestOptions): Promise<{ id: string; revoked: true }> {
     return this.#transport.request({ method: 'DELETE', path: path`/api-keys/${id}`, answer: 'id', repeatable: true }, options);
   }

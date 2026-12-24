@@ -7,25 +7,25 @@ export interface TemplateVariable {
   /** Letters, digits and `_`. */
   key: string;
   type: 'string' | 'number';
-  /** What stands for it when an email brings no value. */
+  /** The value to use when an email gives none. */
   fallback_value: string | number | null;
 }
 
-/** A template as lists have it, without what it says. */
+/** A template, as `list()` returns it: without its content. */
 export interface Template {
   id: string;
   name: string;
-  /** A name to send it by, instead of its id. */
+  /** A name of your own for the template, which works wherever its id does. */
   alias: string | null;
   status: 'draft' | 'published';
-  /** Whether the draft says something else than what is published. */
+  /** Whether the draft has changes that are not published. */
   has_unpublished_versions: boolean;
   published_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
-/** A template with what its draft says. */
+/** A template with the content of its draft. */
 export interface TemplateWithContent extends Template {
   from: string | null;
   subject: string | null;
@@ -39,20 +39,20 @@ export interface NewTemplateVariable {
   key: string;
   /** `string` when left out. */
   type?: 'string' | 'number';
-  /** Without one, an email that brings no value is refused. */
+  /** The value to use when an email gives none. Without one, the API refuses that email. */
   fallback_value?: string | number | null;
   /** Resend's spelling: write `fallback_value`. */
   fallbackValue?: never;
 }
 
-/** What may change of a template. null empties a field, and `variables` is the whole list. */
+/** The fields to change. `null` empties a field, and `variables` replaces the whole list. */
 export interface TemplateChanges {
   name?: string;
   alias?: string | null;
   from?: string | null;
   subject?: string | null;
   reply_to?: Addresses | null;
-  /** `{{NAME}}` shows a value as text. `{{{NAME}}}` puts it in as it comes, HTML and all. */
+  /** `{{NAME}}` shows a value as text. `{{{NAME}}}` puts the value in as it is, HTML included. */
   html?: string | null;
   text?: string | null;
   variables?: readonly NewTemplateVariable[] | null;
@@ -69,42 +69,42 @@ export class Templates {
     this.#transport = transport;
   }
 
-  /** Lists the templates, newest first, a page at a time, without what they say. */
+  /** Returns one page of the templates, newest first, without their content. */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<Template>> {
     return this.#transport.request({ method: 'GET', path: `/templates${query(page, PAGE)}`, answer: 'page', repeatable: true }, options);
   }
 
-  /** Every template, page after page. */
+  /** Gives you every template, newest first, and requests each page only when you get to it. */
   listAll(page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<Template, void, undefined> {
     return everyItem(page, (query) => this.list(query, options));
   }
 
-  /** Makes a template, as a draft: publish it before you send with it. */
+  /** Creates a template as a draft. Publish it before you send with it. */
   async create(template: NewTemplate, options?: RequestOptions): Promise<TemplateWithContent> {
     return this.#transport.request({ method: 'POST', path: '/templates', body: template, answer: 'id', repeatable: false }, options);
   }
 
-  /** Reads a template by its id or its alias, with what its draft says. */
+  /** Returns a template with the content of its draft, by its id or its alias. */
   async get(idOrAlias: string, options?: RequestOptions): Promise<TemplateWithContent> {
     return this.#transport.request({ method: 'GET', path: path`/templates/${idOrAlias}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Changes the draft. The name and the alias change at once. */
+  /** Changes the draft: emails use it only after `publish()`. A new name or alias counts right away. */
   async update(idOrAlias: string, changes: TemplateChanges, options?: RequestOptions): Promise<TemplateWithContent> {
     return this.#transport.request({ method: 'PATCH', path: path`/templates/${idOrAlias}`, body: changes, answer: 'id', repeatable: true }, options);
   }
 
-  /** Makes the draft what emails are made from. */
+  /** Publishes the draft. Emails are made from it from then on. */
   async publish(idOrAlias: string, options?: RequestOptions): Promise<TemplateWithContent> {
     return this.#transport.request({ method: 'POST', path: path`/templates/${idOrAlias}/publish`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Copies a template into a new draft, with no alias. */
+  /** Copies a template into a new one, which is a draft and has no alias. */
   async duplicate(idOrAlias: string, options?: RequestOptions): Promise<TemplateWithContent> {
     return this.#transport.request({ method: 'POST', path: path`/templates/${idOrAlias}/duplicate`, answer: 'id', repeatable: false }, options);
   }
 
-  /** Deletes a template. Emails already made from it stay as they are. */
+  /** Deletes a template. Emails that were already made from it do not change. */
   async delete(idOrAlias: string, options?: RequestOptions): Promise<{ id: string; deleted: true }> {
     return this.#transport.request({ method: 'DELETE', path: path`/templates/${idOrAlias}`, answer: 'id', repeatable: true }, options);
   }
