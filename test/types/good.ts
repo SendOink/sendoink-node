@@ -1,6 +1,6 @@
 // What people write, which has to compile.
 import { SendOink, SendOinkError, verifyWebhook } from 'sendoink';
-import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData } from 'sendoink';
+import type { Attachment, BatchEmail, Domain, Email, FetchLike, NewEmail, Page, ReceivedMessage, ReceivedMessageWithContent, SendOinkErrorCode, Suppression, TestEmail, TestEmailWithContent, WebhookEvent, WebhookEventData, WebhookEventType } from 'sendoink';
 
 const fetchOfMine: FetchLike = (url, init) => fetch(url, init);
 
@@ -80,6 +80,12 @@ export async function reads(): Promise<void> {
 
   const messages: ReceivedMessage[] = [];
   for await (const message of sendoink.inboxes.messages.listAll('inbox')) messages.push(message);
+  const unread: ReceivedMessage[] = messages.filter(({ is_parsed }) => !is_parsed);
+  const whole = async ({ id, inbox_id }: ReceivedMessage): Promise<boolean> => {
+    const message: ReceivedMessageWithContent = await sendoink.inboxes.messages.get(inbox_id, id);
+    return message.is_parsed && !message.is_truncated;
+  };
+  await Promise.all(unread.map(whole));
   const bytes: Uint8Array = await sendoink.inboxes.messages.attachment('inbox', 'message', 0);
   new TextDecoder().decode(bytes);
   await sendoink.inboxes.messages.reply('inbox', 'message', { text: 'Hello', scheduled_at: 'in 1 hour' }, { idempotencyKey: 'reply-1' });
@@ -95,7 +101,8 @@ export async function tests(): Promise<string | null> {
   const found: Email | undefined = page.data[0];
 
   for await (const { id, test, status } of sendoink.sandbox.emails.listAll({ since: '2026-12-24T12:00:00Z' })) {
-    if (test && status === 'bounced') await sendoink.sandbox.emails.delete(id);
+    test satisfies true;
+    if (status === 'bounced') await sendoink.sandbox.emails.delete(id);
   }
 
   const email: TestEmailWithContent = await sendoink.sandbox.emails.get(found!.id, { timeout: 5000 });
@@ -161,6 +168,13 @@ export async function receives(request: Request): Promise<string | null> {
 }
 
 export const about = (event: Extract<WebhookEvent, { type: 'email.sent' }>): WebhookEventData['email.sent'] => event.data;
+
+// Any event may be cut short, and any about an email that was sent may be of a test. Most are neither, as this one.
+type AboutSentEmail = Exclude<Extract<WebhookEventType, `email.${string}`>, 'email.received'>;
+export const usual: WebhookEventData[AboutSentEmail] = { email_id: 'email', created_at: '2026-12-24T12:00:00.000Z', from: 'a@acme.com', to: ['leo@example.com'], subject: 'Hi', tags: {} };
+export const isCut = ({ data }: WebhookEvent): true | undefined => data.is_truncated;
+export const isTest = (data: WebhookEventData[AboutSentEmail]): true | undefined => data.test;
+export const isRead = ({ is_parsed, is_truncated }: WebhookEventData['email.received']): boolean => is_parsed && !is_truncated;
 
 // As Express and Node have them.
 export const fromNode = (body: string, headers: { [name: string]: string | string[] | undefined }): Promise<WebhookEvent> => verifyWebhook(body, headers, 'whsec_...');

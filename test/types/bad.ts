@@ -110,6 +110,9 @@ export async function mistakes(body: { type: string }, headers: Headers): Promis
   // Its data before its type was looked at.
   // @ts-expect-error
   event.data.bounce;
+  // Only an email that was sent can be a test.
+  // @ts-expect-error
+  if (event.type === 'email.received') event.data.test;
 
   // A list comes without the records, a list of endpoints without their secrets, and one of test emails without what they say.
   // @ts-expect-error
@@ -120,4 +123,6 @@ export async function mistakes(body: { type: string }, headers: Headers): Promis
   (await sendoink.apiKeys.list()).data[0]?.token;
   // @ts-expect-error
   (await sendoink.sandbox.emails.list()).data[0]?.text;
+  // @ts-expect-error
+  (await sendoink.inboxes.messages.list('inbox')).data[0]?.is_truncated;
 }

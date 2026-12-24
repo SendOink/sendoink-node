@@ -2,8 +2,17 @@ import type { DomainWithRecords } from './resources/domains.js';
 import type { ReceivedAttachment } from './resources/inboxes.js';
 import type { Suppression } from './resources/suppressions.js';
 
+/** What any event may have in `data`, whatever it is about. */
+interface EventData {
+  /**
+   * `true` when there was more to say than fits in an event: its lists have only their first entries, and its long texts only
+   * their start. The API has the rest. Missing in every other event.
+   */
+  is_truncated?: true;
+}
+
 /** What every event about an email you sent carries. */
-export interface EmailEventData {
+export interface EmailEventData extends EventData {
   email_id: string;
   /** When the email was created. */
   created_at: string;
@@ -16,6 +25,8 @@ export interface EmailEventData {
   template_id?: string;
   /** The addresses this event is about. */
   recipients?: string[];
+  /** `true` for an email sent with a test key, which went to nobody. Missing in every other. */
+  test?: true;
 }
 
 export type FailureReason =
@@ -46,7 +57,7 @@ export interface WebhookEventData {
   'email.opened': EmailEventData & { open: { timestamp: string; userAgent: string | null } };
   'email.clicked': EmailEventData & { click: { link: string | null; timestamp: string; userAgent: string | null } };
   /** Mail one of your inboxes got, without its content: read it with `inboxes.messages.get(inbox_id, email_id)`. */
-  'email.received': {
+  'email.received': EventData & {
     email_id: string;
     inbox_id: string;
     created_at: string;
@@ -58,13 +69,15 @@ export interface WebhookEventData {
     message_id: string | null;
     is_spam: boolean;
     is_sender_verified: boolean;
+    /** Whether SendOink read what is inside. `false` is rare: the email may have attachments then, though none is listed. */
+    is_parsed: boolean;
     attachments: ReceivedAttachment[];
   };
-  'domain.created': DomainWithRecords;
-  'domain.updated': DomainWithRecords;
-  'domain.deleted': DomainWithRecords;
-  'suppression.added': Suppression;
-  'suppression.removed': Suppression;
+  'domain.created': DomainWithRecords & EventData;
+  'domain.updated': DomainWithRecords & EventData;
+  'domain.deleted': DomainWithRecords & EventData;
+  'suppression.added': Suppression & EventData;
+  'suppression.removed': Suppression & EventData;
 }
 
 export type WebhookEventType = keyof WebhookEventData;

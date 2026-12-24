@@ -266,6 +266,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     assert.deepEqual((await messages.list(inboxId)).data, all);
 
     const message = await messages.get(inboxId, all[0].id);
+    assert.deepEqual([all[0].is_parsed, message.is_parsed, message.is_truncated], [true, true, false]);
     const [file] = message.attachments;
     const bytes = await messages.attachment(inboxId, message.id, file.index);
     assert.ok(bytes instanceof Uint8Array);

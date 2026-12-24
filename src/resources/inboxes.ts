@@ -46,6 +46,11 @@ export interface ReceivedMessage {
   is_spam: boolean;
   /** Whether it really came from the domain in its `from`. */
   is_sender_verified: boolean;
+  /**
+   * Whether SendOink read what is inside. `false` for an email it could not read, which is rare, and for one whose content was
+   * not kept: its text, its attachments and most of its addresses are empty then, whatever it holds.
+   */
+  is_parsed: boolean;
   /** Why its content was not kept. */
   blocked_reason: 'virus' | 'quota_exceeded' | 'storage_full' | 'inbox_frozen' | null;
   size_bytes: number;
@@ -63,6 +68,8 @@ export interface ReceivedMessageWithContent extends ReceivedMessage {
   message_id: string | null;
   text: string | null;
   html: string | null;
+  /** Whether the email has more than what is here, such as a text or an HTML over 2 MB. `raw()` has all of it. */
+  is_truncated: boolean;
   attachments: ReceivedAttachment[];
   verdicts: Record<'spam' | 'virus' | 'spf' | 'dkim' | 'dmarc', Verdict | null>;
 }
