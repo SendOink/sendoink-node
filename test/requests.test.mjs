@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { base64 } from '../dist/esm/encoding.js';
 import { VERSION } from '../dist/esm/version.js';
 import { BYTES, CALLS, LISTS, method, OTHER, SENDS } from './calls.mjs';
 import { EMAIL, fakeApi, ID, KEY, refusal, rejection } from './fake-api.mjs';
+import { mistakes, typed } from './typed.mjs';
 
 test('every method makes the request the API has, and gives back its answer', async (t) => {
   for (const [name, [args, line, body]] of Object.entries(CALLS)) {
@@ -71,6 +73,48 @@ test('no method is left out of the table of them', async (t) => {
   walk(client(), '');
 
   assert.deepEqual(found.sort(), [...Object.keys(CALLS), ...LISTS].sort());
+});
+
+test('what the live tests get is held to the types: a field too many, too few or of another kind is noticed', async (t) => {
+  const email = { id: ID, from: EMAIL.from, to: [EMAIL.to], cc: [], bcc: [], reply_to: [], subject: EMAIL.subject, status: 'delivered', tags: [{ name: 'kind', value: 'receipt' }], template_id: null, created_at: '2026-12-24T12:00:00Z', scheduled_at: null, sent_at: '2026-12-24T12:00:01Z' };
+  const { subject, ...withoutSubject } = email;
+  const wrong = [
+    [{ ...email, is_new: true }, /"is_new"/],
+    [withoutSubject, /'subject' is missing/],
+    [{ ...email, subject: null }, /'null'/],
+    [{ ...email, status: 'lost' }, /"lost"/],
+    [{ ...email, test: false }, /'false'/],
+    [{ ...email, tags: [{ name: 'kind', value: 'receipt', color: 'red' }] }, /"color"/],
+  ];
+  const files = () => readdirSync(new URL('types', import.meta.url));
+  const before = files();
+  const returned = [];
+
+  for (const body of [email, { ...email, test: true }, ...wrong.map(([body]) => body)]) {
+    const api = await fakeApi(t, { body });
+    assert.deepEqual(await typed(api.client(), returned).emails.get(ID), body);
+  }
+
+  const found = mistakes(returned);
+  assert.equal(found.length, wrong.length, found.join('\n'));
+  for (const [index, [, message]] of wrong.entries()) assert.match(found[index], new RegExp(`^emails\\.get: .*${message.source}`));
+
+  // So is one among the items of every page, after what was right. A file has no fields to look at.
+  const page = (item, has_more) => ({ body: { data: [item], has_more } });
+  const api = await fakeApi(t, { body: Buffer.from('From: leo@example.com') }, { body: { deleted: 3 } }, page(email, true), page({ ...email, id: OTHER, test: true }, false));
+  const items = [];
+  const { emails } = typed(api.client(), items).sandbox;
+
+  await emails.raw(ID);
+  await emails.clear();
+  for await (const { id } of emails.listAll()) assert.ok(id);
+
+  assert.deepEqual(items.map(([name]) => name.replace('sandbox.emails.', '')), ['raw', 'clear', 'listAll', 'listAll']);
+  const [only, ...others] = mistakes(items);
+  assert.match(only, /^sandbox\.emails\.listAll: .*'test' is missing/);
+  assert.deepEqual(others, []);
+
+  assert.deepEqual(files(), before);
 });
 
 test('what an argument may leave out, the request leaves out', async (t) => {

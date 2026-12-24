@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { SendOink } from 'sendoink';
-import { CALLS, method, WITH_A_TEST_KEY } from '../calls.mjs';
+import { CALLS, LISTS, method, WITH_A_TEST_KEY } from '../calls.mjs';
 import { rejection } from '../fake-api.mjs';
+import { mistakes, typed } from '../typed.mjs';
 
 const { SENDOINK_LIVE_URL: baseUrl, SENDOINK_LIVE_KEY: key, SENDOINK_LIVE_SENDING_KEY: sendingKey, SENDOINK_LIVE_TEST_KEY: testKey, SENDOINK_LIVE_FROM: from, SENDOINK_LIVE_INBOX: inboxId } = process.env;
 const missing = !baseUrl || !key || !sendingKey || !testKey || !from || !inboxId;
@@ -21,13 +22,15 @@ const unique = Math.random().toString(36).slice(2, 10);
 describe('the real API', { skip: missing && 'its settings are not in the environment' }, () => {
   // A computer at work takes its time, and a try that ran out would count as one of the answers lost below.
   const timeout = 120_000;
-  const sendoink = missing ? undefined : new SendOink(key, { baseUrl, timeout });
-  const sender = missing ? undefined : new SendOink(sendingKey, { baseUrl, timeout });
-  const tester = missing ? undefined : new SendOink(testKey, { baseUrl, timeout });
+  const returned = [];
+  const connect = (key, options) => typed(new SendOink(key, { baseUrl, timeout, ...options }), returned);
+  const sendoink = missing ? undefined : connect(key);
+  const sender = missing ? undefined : connect(sendingKey);
+  const tester = missing ? undefined : connect(testKey);
   const email = { from, to: 'leo@example.com', subject: 'Olá, Leo 🐷', html: '<p>Hello, <b>Leo</b>.</p>' };
 
   /** A client whose first answers never arrive: the API did what it was asked, and nobody heard. */
-  const deaf = (client, times = 1) => {
+  const deaf = (key, times = 1) => {
     const lost = [];
     const fetchAndLose = async (url, init) => {
       const response = await fetch(url, init);
@@ -40,7 +43,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
       return response;
     };
 
-    return { lost, client: new SendOink(client, { baseUrl, timeout, fetch: fetchAndLose }) };
+    return { lost, client: connect(key, { fetch: fetchAndLose }) };
   };
 
   const code = async (promise) => (await rejection(promise)).code;
@@ -223,6 +226,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     const all = [];
     for await (const item of sendoink.suppressions.listAll({ origin: 'manual', limit: 1 })) all.push(item.email);
     assert.deepEqual(all.slice(0, 2), [`ana+${unique}@example.com`, address]);
+    assert.deepEqual((await sendoink.suppressions.list({ limit: 1, after: added.id, origin: 'manual' })).data.map(({ email }) => email), all.slice(2, 3));
 
     assert.deepEqual(await sendoink.suppressions.delete(address), { id: added.id, deleted: true });
     assert.equal(await code(sendoink.suppressions.get(address)), 'not_found');
@@ -248,6 +252,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     const names = [];
     for await (const item of sendoink.templates.listAll({ limit: 1 })) names.push(item.id);
     assert.deepEqual(names.slice(0, 2), [copy.id, template.id]);
+    assert.deepEqual((await sendoink.templates.list({ limit: 1, before: template.id })).data.map(({ id }) => id), [copy.id]);
 
     assert.deepEqual(await sendoink.templates.delete(copy.id), { id: copy.id, deleted: true });
     assert.deepEqual(await sendoink.templates.delete(alias), { id: template.id, deleted: true });
@@ -366,5 +371,11 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
         assert.deepEqual([code, status], ['insufficient_permissions', 403], name);
       }
     }
+  });
+
+  // The last one, once all of them were called.
+  test('every method returned what its type says', () => {
+    assert.deepEqual(mistakes(returned), []);
+    assert.deepEqual([...new Set(returned.map(([name]) => name))].sort(), [...Object.keys(CALLS), ...LISTS].sort());
   });
 });
