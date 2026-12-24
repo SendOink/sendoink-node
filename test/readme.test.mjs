@@ -84,6 +84,8 @@ function testExample(text, name, check) {
 
 const HELLO = { from: 'Acme <hello@acme.com>', to: 'leo@example.com' };
 const accepted = { body: { id: ID } };
+/** An email that an inbox just received. With a reason, its content was not kept, and SendOink refuses a reply to it. */
+const newEmail = (id, blocked_reason = null) => ({ id, received_at: new Date().toISOString(), subject: 'Hello', is_spam: false, is_sender_verified: true, blocked_reason });
 
 // Each by a text that no other has: what the API answers, what the example asks, prints and is left with.
 const EXAMPLES = {
@@ -121,7 +123,7 @@ const EXAMPLES = {
     asks: [['POST /emails/batch', [{ ...HELLO, subject: 'Hello, Leo', text: 'Welcome.' }, { to: 'ana@example.com', template: { id: 'welcome', variables: { NAME: 'Ana' } } }]]],
     leaves: { data: [{ id: ID }, { id: 'another' }] },
   },
-  'moving and canceling': {
+  'rescheduling and canceling': {
     has: 'emails.reschedule(',
     answers: [{ body: { id: ID, status: 'canceled' } }],
     asks: [
@@ -168,11 +170,10 @@ const EXAMPLES = {
     has: 'maxRetries: 5',
     answers: [{ body: { data: [] } }],
     asks: [['GET /domains']],
-    key: 'oink_live_...',
   },
 };
 
-for (const [what, { has, answers, asks, prints = [], leaves = {}, key = KEY }] of Object.entries(EXAMPLES)) {
+for (const [what, { has, answers, asks, prints = [], leaves = {} }] of Object.entries(EXAMPLES)) {
   testExample(has, `the example of ${what} does what it says`, async (t, run) => {
     const api = await inPlaceOfTheApi(t, ...answers);
     const printed = [];
@@ -181,7 +182,7 @@ for (const [what, { has, answers, asks, prints = [], leaves = {}, key = KEY }] o
     assert.deepEqual(asked(api), asks);
     assert.deepEqual(printed, prints);
     assert.deepEqual(left, leaves);
-    assert.ok(api.requests.every(({ headers }) => headers.authorization === `Bearer ${key}`), 'it asked with another key');
+    assert.ok(api.requests.every(({ headers }) => headers.authorization === `Bearer ${KEY}`), 'it asked with another key');
   });
 }
 
@@ -194,6 +195,33 @@ testExample('error.idempotencyKey', 'the example of sending again sends the same
   assert.deepEqual(asked(api), Array(2).fill(['POST /emails', { ...HELLO, subject: 'Your receipt', text: 'Thanks.' }]));
   assert.match(keys[0], /^sendoink-node-/);
   assert.equal(keys[1], keys[0]);
+});
+
+testExample('inboxes.messages.reply(', 'the inbox example gives a blocked message no reply, and a reply that is refused stops no other', async (t, run) => {
+  const blocked = ['virus', 'quota_exceeded', 'storage_full', 'inbox_frozen'].map((reason) => newEmail(reason, reason));
+  const api = await inPlaceOfTheApi(
+    t,
+    { body: { data: [{ id: 'one' }, { id: 'two' }] } },
+    { body: { data: [newEmail('refused'), ...blocked, newEmail('next')], has_more: false } },
+    refusal(422, 'validation_error'),
+    accepted,
+    { body: { data: [newEmail('other')], has_more: false } },
+    accepted,
+  );
+  const printed = [];
+
+  await run({ console: { error: (...words) => printed.push(words) } });
+
+  const reply = { text: 'We got it, thank you.' };
+  assert.deepEqual(asked(api), [
+    ['GET /inboxes'],
+    ['GET /inboxes/one/messages'],
+    ['POST /inboxes/one/messages/refused/reply', reply, 'reply-refused'],
+    ['POST /inboxes/one/messages/next/reply', reply, 'reply-next'],
+    ['GET /inboxes/two/messages'],
+    ['POST /inboxes/two/messages/other/reply', reply, 'reply-other'],
+  ]);
+  assert.deepEqual(printed, [['refused', 'validation_error']]);
 });
 
 testExample('inboxes.messages.reply(', 'the inbox example, run every day, answers each email once and passes over none', async (t, run) => {
@@ -214,6 +242,7 @@ testExample('inboxes.messages.reply(', 'the inbox example, run every day, answer
     received_at: new Date(start + index * 2 * DAY + MINUTE).toISOString(),
     is_spam: index % 10 === 3,
     is_sender_verified: index % 10 !== 4,
+    blocked_reason: index % 10 === 2 ? 'quota_exceeded' : null,
     // Two answers to what was answered, one of them a program's; no subject at all; and words that only end like "re:".
     subject: index % 10 in ANSWERS ? ANSWERS[index % 10] : 'Share: hours of the store: Sunday',
   }));
@@ -257,7 +286,7 @@ testExample('inboxes.messages.reply(', 'the inbox example, run every day, answer
   }
 
   const isAnswer = ({ subject }) => subject === 'RE: Hello' || subject === 'Automatic reply: Re: Hello';
-  const expected = received.filter((message) => !message.is_spam && message.is_sender_verified && !isAnswer(message)).map(({ id }) => `/inboxes/one/messages/${id}/reply`);
+  const expected = received.filter((message) => !message.is_spam && message.is_sender_verified && !message.blocked_reason && !isAnswer(message)).map(({ id }) => `/inboxes/one/messages/${id}/reply`);
 
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/one/')), expected);
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
@@ -287,6 +316,34 @@ testExample('export async function POST', 'the webhook example tells a forgery f
   assert.deepEqual(await answer('not a secret', bounced), [500, ['webhook_secret_invalid']]);
 });
 
+// What sendoink.com and its dashboard show for the first email. Whoever changes it changes it there too.
+const WEBSITE = `// npm install sendoink
+import { SendOink } from 'sendoink';
+
+const sendoink = new SendOink(); // reads SENDOINK_API_KEY
+
+const { id } = await sendoink.emails.send({
+  from: 'Acme <hello@acme.com>',
+  to: 'ana@example.com',
+  subject: 'Welcome aboard!',
+  html: '<h1>Hello!</h1>',
+});
+
+console.log(id);
+`;
+
+test('the example that the website shows does what it says', async (t) => {
+  const api = await inPlaceOfTheApi(t, accepted);
+  const printed = [];
+
+  await runCode(WEBSITE, { console: { log: (...words) => printed.push(words) } });
+
+  assert.deepEqual(asked(api), [['POST /emails', { from: 'Acme <hello@acme.com>', to: 'ana@example.com', subject: 'Welcome aboard!', html: '<h1>Hello!</h1>' }]]);
+  assert.equal(api.requests[0].headers.authorization, `Bearer ${KEY}`);
+  assert.deepEqual(printed, [[ID]]);
+  assert.match(WEBSITE, new RegExp(`^// npm install ${manifest.name}\\n`));
+});
+
 test('an example that catches an error throws the ones it was not written for', async (t) => {
   await inPlaceOfTheApi(t, refusal(403, 'sending_paused'));
   assert.equal((await rejection(runCode(example('error.fields')))).code, 'sending_paused');
@@ -300,7 +357,18 @@ test('an example that catches an error throws the ones it was not written for', 
     assert.equal(await rejection(runCode(example(text), { sendoink: { emails: { send: fails } } })), other, text);
   }
 
-  assert.equal(fails.mock.callCount(), 2, 'one of the two sent again');
+  const inboxes = {
+    list: async () => ({ data: [{ id: 'one' }] }),
+    messages: {
+      async *listAll() {
+        yield* [newEmail('first'), newEmail('second')];
+      },
+      reply: fails,
+    },
+  };
+  assert.equal(await rejection(runCode(example('inboxes.messages.reply('), { sendoink: { inboxes } })), other);
+
+  assert.equal(fails.mock.callCount(), 3, 'one of the three went on');
 
   const { POST } = await runCode(example('export async function POST'), {}, 'POST');
   assert.equal(await rejection(POST({ text: fails })), other);
@@ -352,6 +420,10 @@ test('the table of methods has every method of every resource, and no other', ()
   const [, both, atOnce] = prose.match(/ ((?:`[\w.]+`(?:, | and )?)+) have both\. ((?:`[\w.]+`(?:, | and )?)+) come all at once/);
   assert.deepEqual(quoted(both).sort(), resourcesWith('listAll'));
   assert.deepEqual(quoted(atOnce).sort(), resourcesWith('list').filter((name) => !resourcesWith('listAll').includes(name)));
+
+  // And the methods it names for a key without full access.
+  const [, allowed] = prose.match(/ a key can use only (.*?)\. /);
+  assert.deepEqual(quoted(allowed).filter((method) => resourcesWith(method).length !== 1), []);
 });
 
 test('the table of options has every one there is, with the default it has', async (t) => {
@@ -382,6 +454,11 @@ test('the table of options has every one there is, with the default it has', asy
     fetch,
     dangerouslyAllowBrowser: await made().then(() => true, () => false),
   });
+
+  // And what it says of two of them in words: three tries of 30 seconds are a minute and a half.
+  assert.match(prose, / the library tries again, up to twice\. /);
+  assert.match(prose, / Each try may take 30 seconds, so a call that is tried again may take a minute and a half, /);
+  assert.deepEqual([defaults.maxRetries, defaults.timeout], [2, 30_000]);
 });
 
 test('the table of an error has every property there is, and the codes listed under it are all of the library\'s own', () => {
@@ -403,7 +480,7 @@ test('the table of an error has every property there is, and the codes listed un
 });
 
 // The pages of the docs that it leads to. No test here can tell whether one is there: open it before you add it.
-const DOCS = ['api', 'authentication', 'domains', 'errors', 'idempotency', 'inboxes', 'moving-from-resend', 'nodejs', 'react-email'];
+const DOCS = ['api', 'authentication', 'domains', 'errors', 'idempotency', 'inboxes', 'moving-from-resend', 'nodejs', 'react-email', 'templates'];
 
 test('every link leads to a place that is known to be there', () => {
   const repository = manifest.repository.url.replace(/^git\+|\.git$/g, '');
