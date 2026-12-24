@@ -1,24 +1,202 @@
-// The examples of the README that would cost most if they were wrong, run as they are written.
+// The README, held to the library: its examples run as they are written, and its tables, links and versions are what the
+// code and the folder say.
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as library from 'sendoink';
-import { fakeApi, ID } from './fake-api.mjs';
+import { fakeApi, ID, KEY, refusal, rejection, skipWaits } from './fake-api.mjs';
 
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+const { SendOink, SendOinkError } = library;
+const root = new URL('../', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const manifest = JSON.parse(read('package.json'));
+const readme = read('README.md');
 const AsyncFunction = (async () => {}).constructor;
 
-/** The example that has a text in it, without its imports, its exports and its types. */
+const BLOCK = /^```(.*)\n([\s\S]*?)^```$/gm;
+const blocks = [...readme.matchAll(BLOCK)].map(([, language, code]) => ({ language, code }));
+const examples = blocks.filter(({ language }) => language === 'ts').map(({ code }) => code);
+// The page without its blocks of code: as it is written, and with each sentence in one line.
+const page = readme.replace(BLOCK, '');
+const prose = page.replace(/\s+/g, ' ');
+
+const API = 'https://api.sendoink.com';
+const INVOICE = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
+// All that an example may import. The file that one of them attaches is made up.
+const MODULES = { sendoink: library, 'node:fs/promises': { readFile: async (path) => ({ 'invoice.pdf': INVOICE })[path] } };
+
+// Where the first example looks for it. Each file of tests is a process of its own.
+process.env.SENDOINK_API_KEY = KEY;
+
+/** The example that has a text in it. */
 function example(text) {
-  const found = [...readme.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map(([, code]) => code).filter((code) => code.includes(text));
+  const found = examples.filter((code) => code.includes(text));
 
-  assert.equal(found.length, 1, text);
+  assert.equal(found.length, 1, `${found.length} examples have this in them: ${text}`);
 
-  return found[0].replace(/^import .*$/gm, '').replace(/^export /gm, '').replace('(request: Request): Promise<Response>', '(request)').replace('SECRET!', 'SECRET');
+  return found[0];
 }
 
-test('the inbox example, run every day, answers each email once and passes over none', async (t) => {
+/**
+ * Runs code of the page as it is written, but for its types, which scripts/check-types.mjs looks at. Gives back what it has
+ * under some names at its end. Most examples use a client that they do not make.
+ */
+function runCode(code, given, ...names) {
+  const plain = code
+    .replace(/^import (\{.*\}) from ('.*');$/gm, 'const $1 = modules[$2];')
+    .replace(/^export /gm, '')
+    .replace('(request: Request): Promise<Response>', '(request)')
+    .replace('SECRET!', 'SECRET');
+  const scope = { modules: MODULES, sendoink: new SendOink(KEY), ...given };
+
+  // In a block of its own, where it may make a client by the same name.
+  return new AsyncFunction(...Object.keys(scope), `'use strict';\n{\n${plain}\nreturn { ${names} };\n}`)(...Object.values(scope));
+}
+
+/** The fake API in the place of the real one. Asked of any other address, a request fails: none leaves the computer. */
+async function inPlaceOfTheApi(t, ...answers) {
+  const api = await fakeApi(t, ...answers);
+  const { fetch } = globalThis;
+
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.startsWith(`${API}/`)) {
+      throw new Error(`${url} is not the API`);
+    }
+
+    return fetch(api.url + url.slice(API.length), init);
+  });
+
+  return api;
+}
+
+/** What an API was asked: each request as a line, its body, and its key unless the library made it up. */
+const asked = ({ requests }) =>
+  requests.map(({ method, url, headers: { 'idempotency-key': key }, body }) => [`${method} ${url}`, body && JSON.parse(body), !key?.startsWith('sendoink-node-') && key].filter(Boolean));
+
+const tested = [];
+
+/** A test of the example that has a text in it. One that is in no test is found further down. */
+function testExample(text, name, check) {
+  tested.push(text);
+  test(name, (t) => check(t, (given, ...names) => runCode(example(text), given, ...names)));
+}
+
+const HELLO = { from: 'Acme <hello@acme.com>', to: 'leo@example.com' };
+const accepted = { body: { id: ID } };
+
+// Each by a text that no other has: what the API answers, what the example asks, prints and is left with.
+const EXAMPLES = {
+  'the first email': {
+    has: 'new SendOink();',
+    answers: [accepted],
+    asks: [['POST /emails', { ...HELLO, subject: 'Your receipt', html: '<p>Thanks for your order, Leo.</p>' }]],
+    leaves: { id: ID },
+  },
+  'attachments, tags and scheduling': {
+    has: "readFile('invoice.pdf')",
+    answers: [accepted],
+    asks: [
+      [
+        'POST /emails',
+        {
+          from: 'Acme <hello@acme.com>',
+          to: ['leo@example.com', 'ana@example.com'],
+          reply_to: 'support@acme.com',
+          subject: 'Your invoice',
+          text: 'The invoice is attached.',
+          attachments: [
+            { filename: 'invoice.pdf', content: INVOICE.toString('base64') },
+            { filename: 'terms.pdf', path: 'https://acme.com/terms.pdf' },
+          ],
+          tags: [{ name: 'kind', value: 'invoice' }],
+          scheduled_at: 'tomorrow at 9am ET',
+        },
+      ],
+    ],
+  },
+  'a batch': {
+    has: 'emails.batch(',
+    answers: [{ body: { data: [{ id: ID }, { id: 'another' }] } }],
+    asks: [['POST /emails/batch', [{ ...HELLO, subject: 'Hello, Leo', text: 'Welcome.' }, { to: 'ana@example.com', template: { id: 'welcome', variables: { NAME: 'Ana' } } }]]],
+    leaves: { data: [{ id: ID }, { id: 'another' }] },
+  },
+  'moving and canceling': {
+    has: 'emails.reschedule(',
+    answers: [{ body: { id: ID, status: 'canceled' } }],
+    asks: [
+      ['POST /emails', { to: 'leo@example.com', template: { id: 'welcome' }, scheduled_at: 'in 2 hours' }],
+      [`PATCH /emails/${ID}`, { scheduled_at: 'in 3 days' }],
+      [`POST /emails/${ID}/cancel`],
+      [`GET /emails/${ID}`],
+    ],
+    leaves: { id: ID, status: 'canceled' },
+  },
+  'an error': {
+    has: 'error.fields',
+    answers: [refusal(422, 'validation_error', { fields: { from: ['acme.com is not verified.'] } })],
+    asks: [['POST /emails', { from: 'hello@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' }]],
+    prints: [[{ from: ['acme.com is not verified.'] }]],
+  },
+  'a key of your own': {
+    has: "idempotencyKey: 'order-1042-receipt'",
+    answers: [accepted],
+    asks: [['POST /emails', { ...HELLO, subject: 'Your receipt', text: 'Thanks.' }, 'order-1042-receipt']],
+  },
+  lists: {
+    has: 'suppressions.listAll()',
+    answers: [
+      { body: { data: [{ id: 'zero' }], has_more: true } },
+      { body: { data: [{ id: 'one', email: 'leo@example.com', origin: 'bounce' }, { id: 'two', email: 'ana@example.com', origin: 'manual' }], has_more: true } },
+      { body: { data: [{ id: 'three', email: 'bia@example.com', origin: 'complaint' }], has_more: false } },
+    ],
+    asks: [['GET /suppressions?limit=100&origin=bounce'], ['GET /suppressions'], ['GET /suppressions?after=two']],
+    prints: [
+      ['leo@example.com', 'bounce'],
+      ['ana@example.com', 'manual'],
+      ['bia@example.com', 'complaint'],
+    ],
+    leaves: { page: { data: [{ id: 'zero' }], has_more: true } },
+  },
+  'a new domain': {
+    has: 'domains.create(',
+    answers: [{ body: { id: ID, records: [{ type: 'TXT', name: 'sendoink._domainkey.acme.com', value: 'p=MIIB', status: 'not_started' }] } }],
+    asks: [['POST /domains', { name: 'acme.com' }], [`POST /domains/${ID}/verify`]],
+    prints: [['TXT', 'sendoink._domainkey.acme.com', 'p=MIIB']],
+  },
+  'the options': {
+    has: 'maxRetries: 5',
+    answers: [{ body: { data: [] } }],
+    asks: [['GET /domains']],
+    key: 'oink_live_...',
+  },
+};
+
+for (const [what, { has, answers, asks, prints = [], leaves = {}, key = KEY }] of Object.entries(EXAMPLES)) {
+  testExample(has, `the example of ${what} does what it says`, async (t, run) => {
+    const api = await inPlaceOfTheApi(t, ...answers);
+    const printed = [];
+    const left = await run({ console: { log: (...words) => printed.push(words) } }, ...Object.keys(leaves));
+
+    assert.deepEqual(asked(api), asks);
+    assert.deepEqual(printed, prints);
+    assert.deepEqual(left, leaves);
+    assert.ok(api.requests.every(({ headers }) => headers.authorization === `Bearer ${key}`), 'it asked with another key');
+  });
+}
+
+testExample('error.idempotencyKey', 'the example of sending again sends the same email with the same key', async (t, run) => {
+  const api = await inPlaceOfTheApi(t, refusal(429, 'daily_quota_exceeded'), accepted);
+
+  await run();
+
+  const keys = api.requests.map(({ headers }) => headers['idempotency-key']);
+  assert.deepEqual(asked(api), Array(2).fill(['POST /emails', { ...HELLO, subject: 'Your receipt', text: 'Thanks.' }]));
+  assert.match(keys[0], /^sendoink-node-/);
+  assert.equal(keys[1], keys[0]);
+});
+
+testExample('inboxes.messages.reply(', 'the inbox example, run every day, answers each email once and passes over none', async (t, run) => {
   const [MINUTE, DAY] = [60_000, 86_400_000];
   const start = Date.parse('2027-01-01T08:00:00Z');
   let now = start;
@@ -44,7 +222,7 @@ test('the inbox example, run every day, answers each email once and passes over 
   let pages = 0;
 
   // As the API does it: newest first, two a page, and a key forgotten with its email after 30 days.
-  const api = await fakeApi(t, (response, { method, url, headers }) => {
+  await inPlaceOfTheApi(t, (response, { method, url, headers }) => {
     const { pathname, searchParams } = new URL(url, 'http://api');
 
     if (pathname === '/inboxes') {
@@ -70,14 +248,11 @@ test('the inbox example, run every day, answers each email once and passes over 
     response.end(JSON.stringify({ data: here.slice(from, from + 2), has_more: from + 2 < here.length }));
   });
 
-  const run = new AsyncFunction('sendoink', 'Date', example('inboxes.messages.reply('));
-  const client = api.client();
-
   for (let day = 0; day < 110; day++) {
     // Never at the same minute: each run is up to nine minutes further from the last than a day.
     now = start + day * DAY + ((day * 7) % 10) * MINUTE;
     pages = 0;
-    await run(client, Clock);
+    await run({ Date: Clock });
     assert.ok(pages <= 4, `${pages} pages on day ${day}: it goes on past what is old`);
   }
 
@@ -88,23 +263,183 @@ test('the inbox example, run every day, answers each email once and passes over 
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
 });
 
-test('the webhook example tells a forgery from a mistake of its own server', async () => {
+testExample('export async function POST', 'the webhook example tells a forgery from a mistake of its own server', async (t, run) => {
   const key = Buffer.alloc(32, 7);
   const secret = `whsec_${key.toString('base64')}`;
-  const body = '{"type":"email.bounced","created_at":"x","data":{"recipients":["leo@example.com"],"bounce":{"message":"No such user"}}}';
-  const answer = async (SENDOINK_WEBHOOK_SECRET, sent) => {
+  const bounced = '{"type":"email.bounced","created_at":"x","data":{"recipients":["leo@example.com"],"bounce":{"message":"No such user"}}}';
+  const received = '{"type":"email.received","created_at":"x","data":{"inbox_id":"one","email_id":"two"}}';
+  const answer = async (SENDOINK_WEBHOOK_SECRET, sent, signed = sent) => {
     const at = String(Math.floor(Date.now() / 1000));
-    const signature = createHmac('sha256', key).update(`msg_1.${at}.${body}`).digest('base64');
+    const signature = createHmac('sha256', key).update(`msg_1.${at}.${signed}`).digest('base64');
     const logged = [];
-    const tools = { ...library, console: { log: (...args) => logged.push(...args), error: (...args) => logged.push(...args) }, process: { env: { SENDOINK_WEBHOOK_SECRET } } };
-    const POST = await new AsyncFunction(...Object.keys(tools), `${example('export async function POST')}; return POST;`)(...Object.values(tools));
+    const { POST } = await run({ console: { log: (...args) => logged.push(...args), error: (...args) => logged.push(...args) }, process: { env: { SENDOINK_WEBHOOK_SECRET } } }, 'POST');
     const request = new Request('https://acme.com/hooks', { method: 'POST', body: sent, headers: { 'webhook-id': 'msg_1', 'webhook-timestamp': at, 'webhook-signature': `v1,${signature}` } });
 
     return [(await POST(request)).status, logged];
   };
 
-  assert.deepEqual(await answer(secret, body), [204, [['leo@example.com'], 'No such user']]);
-  assert.deepEqual(await answer(secret, `${body} `), [401, ['webhook_signature_invalid']]);
-  assert.deepEqual(await answer(undefined, body), [500, ['webhook_secret_invalid']]);
-  assert.deepEqual(await answer('not a secret', body), [500, ['webhook_secret_invalid']]);
+  await inPlaceOfTheApi(t);
+
+  assert.deepEqual(await answer(secret, bounced), [204, [['leo@example.com'], 'No such user']]);
+  assert.deepEqual(await answer(secret, received), [204, ['one', 'two']]);
+  assert.deepEqual(await answer(secret, `${bounced} `, bounced), [401, ['webhook_signature_invalid']]);
+  assert.deepEqual(await answer(undefined, bounced), [500, ['webhook_secret_invalid']]);
+  assert.deepEqual(await answer('not a secret', bounced), [500, ['webhook_secret_invalid']]);
+});
+
+test('an example that catches an error throws the ones it was not written for', async (t) => {
+  await inPlaceOfTheApi(t, refusal(403, 'sending_paused'));
+  assert.equal((await rejection(runCode(example('error.fields')))).code, 'sending_paused');
+
+  const other = new TypeError('Not one of the library.');
+  const fails = t.mock.fn(async () => {
+    throw other;
+  });
+
+  for (const text of ['error.fields', 'error.idempotencyKey']) {
+    assert.equal(await rejection(runCode(example(text), { sendoink: { emails: { send: fails } } })), other, text);
+  }
+
+  assert.equal(fails.mock.callCount(), 2, 'one of the two sent again');
+
+  const { POST } = await runCode(example('export async function POST'), {}, 'POST');
+  assert.equal(await rejection(POST({ text: fails })), other);
+});
+
+test('no example is left without a test, nor written where none is looked for', () => {
+  assert.deepEqual(examples.filter((code) => !tested.some((text) => code.includes(text))), []);
+
+  assert.deepEqual(blocks.filter(({ language }) => language !== 'ts'), [{ language: 'sh', code: `npm install ${manifest.name}\n` }]);
+  assert.equal(readme.match(/```|~~~/g).length, 2 * blocks.length, 'a block of code that begins further in, or in another way');
+});
+
+test('every example waits for the calls it makes', () => {
+  // But for `listAll()`, which works in a `for await` alone.
+  assert.deepEqual(examples.flatMap((code) => code.match(/(?<!await )\bsendoink\.(?:\w+\.)+(?!listAll\()\w+\(/g) ?? []), []);
+});
+
+test('the page names two variables of the environment, the ones its examples read', () => {
+  assert.deepEqual([...new Set(readme.match(/\b[A-Z]+(?:_[A-Z]+)+\b/g))], ['SENDOINK_API_KEY', 'SENDOINK_WEBHOOK_SECRET']);
+});
+
+/** What a text has between backticks. */
+const quoted = (text) => [...text.matchAll(/`([^`]+)`/g)].map(([, code]) => code);
+
+/** The rows of the table with this heading, each as the list of its cells. */
+function table(heading) {
+  const [, under, ...others] = page.split(`\n${heading}\n`);
+
+  assert.ok(under !== undefined && others.length === 0, `not one table with the heading ${heading}`);
+
+  return under
+    .split('\n\n', 1)[0]
+    .split('\n')
+    .slice(1)
+    .map((row) => row.split('|').slice(1, -1));
+}
+
+test('the table of methods has every method of every resource, and no other', () => {
+  const walk = (object, prefix) => [
+    ...Object.getOwnPropertyNames(Object.getPrototypeOf(object)).filter((name) => name !== 'constructor').map((name) => prefix + name),
+    ...Object.entries(object).flatMap(([name, resource]) => walk(resource, `${prefix}${name}.`)),
+  ];
+  const methods = walk(new SendOink(KEY), '').sort();
+  const resourcesWith = (method) => methods.filter((name) => name.endsWith(`.${method}`)).map((name) => name.slice(0, -`.${method}`.length));
+
+  assert.deepEqual(table('| | |').flatMap(([resource, names]) => quoted(names).map((name) => `${quoted(resource)}.${name}`)).sort(), methods);
+
+  // And what the page says of the two ways to list.
+  const [, both, atOnce] = prose.match(/ ((?:`[\w.]+`(?:, | and )?)+) have both\. ((?:`[\w.]+`(?:, | and )?)+) come all at once/);
+  assert.deepEqual(quoted(both).sort(), resourcesWith('listAll'));
+  assert.deepEqual(quoted(atOnce).sort(), resourcesWith('list').filter((name) => !resourcesWith('listAll').includes(name)));
+});
+
+test('the table of options has every one there is, with the default it has', async (t) => {
+  const rows = table('| Option | Default | What it does |').map(([option, value]) => [...quoted(option), ...quoted(value)]);
+  const { defaults } = await runCode(`const defaults = { ${rows.map((row) => row.join(': '))} };`, {}, 'defaults');
+  const { fetch } = globalThis;
+  // Where no answer ever comes, and no time passes, what the library does by itself shows.
+  const { mock } = t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));
+  skipWaits(t, null);
+
+  const made = async (options) => new SendOink(KEY, options);
+  // It names them all when it refuses one that it does not know.
+  const known = ({ message }) => message.match(/which are (.*?)\. /)[1].split(/, | and /).sort();
+
+  assert.deepEqual(Object.keys(defaults).sort(), known(await rejection(made({ nonsense: 1 }))));
+  assert.deepEqual(quoted(prose.match(/Every method takes (.*?) in its last argument/)[1]).sort(), known(await rejection((await made()).domains.list({ nonsense: 1 }))));
+  assert.equal(prose.match(/try again, (from \d+ to \d+)\./)[1], (await rejection(made({ maxRetries: -1 }))).message.match(/from \d+ to \d+/)[0]);
+
+  const { message } = await rejection((await made()).domains.list());
+
+  globalThis.window = { document: {} };
+  t.after(() => delete globalThis.window);
+
+  assert.deepEqual(defaults, {
+    timeout: Number(message.match(/\d+/)[0]),
+    maxRetries: mock.callCount() - 1,
+    baseUrl: new URL(mock.calls[0].arguments[0]).origin,
+    fetch,
+    dangerouslyAllowBrowser: await made().then(() => true, () => false),
+  });
+});
+
+test('the table of an error has every property there is, and the codes listed under it are all of the library\'s own', () => {
+  const { name, ...properties } = new SendOinkError('timeout', 'No answer.');
+
+  assert.deepEqual(table('| Property | What it tells you |').map(([property]) => quoted(property)[0]).sort(), ['message', ...Object.keys(properties)].sort());
+  // The one that the table leaves to the text.
+  assert.ok(prose.includes(`\`error.name === '${name}'\``));
+
+  const thrownIn = (path) => [...new Set([...read(path).matchAll(/new SendOinkError\('(\w+)'/g)].map(([, code]) => code))].sort();
+  const sources = readdirSync(new URL('src/', root), { recursive: true }).filter((file) => file.endsWith('.ts'));
+  const thrown = [...new Set(sources.flatMap((file) => thrownIn(`src/${file}`)))].sort();
+  const declared = read('src/errors.ts').match(/type LibraryErrorCode =([^;]*);/)[1].matchAll(/\| '(\w+)'/g);
+  const [, listed] = prose.match(/The library's own codes are (.*?), and those of `verifyWebhook\(\)`, which start with `webhook_`\./);
+
+  assert.deepEqual([...declared].map(([, code]) => code).sort(), thrown);
+  assert.deepEqual(quoted(listed).sort(), thrown.filter((code) => !code.startsWith('webhook_')));
+  assert.deepEqual(thrownIn('src/verify-webhook.ts'), thrown.filter((code) => code.startsWith('webhook_')));
+});
+
+// The pages of the docs that it leads to. No test here can tell whether one is there: open it before you add it.
+const DOCS = ['api', 'authentication', 'domains', 'errors', 'idempotency', 'inboxes', 'moving-from-resend', 'nodejs', 'react-email'];
+
+test('every link leads to a place that is known to be there', () => {
+  const repository = manifest.repository.url.replace(/^git\+|\.git$/g, '');
+  const files = `${repository}/blob/main/`;
+  const workflow = `${repository}/actions/workflows/test.yml`;
+  const known = [
+    ...['', '/docs', ...DOCS.map((name) => `/docs/${name}`), '/quickstart', '/llms.txt', '/brand/logo-light.png', '/brand/logo-dark.png'].map((path) => `https://sendoink.com${path}`),
+    ...['SECURITY.md', 'CONTRIBUTING.md'].map((name) => `https://github.com/SendOink/.github/blob/main/${name}`),
+    manifest.bugs.url,
+    workflow,
+    `${workflow}/badge.svg?branch=main`,
+    `https://www.npmjs.com/package/${manifest.name}`,
+    `https://img.shields.io/npm/v/${manifest.name}`,
+    `https://img.shields.io/badge/license-${manifest.license}-blue`,
+    'https://semver.org',
+    // The headings of the page, by the names that GitHub gives them.
+    ...[...page.matchAll(/^#+ (.+)$/gm)].map(([, title]) => `#${title.toLowerCase().replace(/[^\w -]/g, '').replaceAll(' ', '-')}`),
+  ];
+  // By its exact name: Windows and macOS would find it by another too.
+  const isFile = (path) => readdirSync(new URL('.', new URL(path, root))).includes(path.split('/').at(-1));
+
+  // What stands in code is no link. The others are Markdown's, beside their text or at the foot of the page, and HTML's.
+  const text = page.replace(/`[^`\n]*`/g, '');
+  const written = /\]\(([^)]*)\)|^\[[^\]]+\]: *(\S*)|\b(?:href|src|srcset)=["']?([^"'>]*)/gim;
+  const links = [...text.matchAll(written)].map(([, ...forms]) => forms.find((link) => link !== undefined));
+
+  assert.deepEqual(links.filter((link) => (link.startsWith(files) ? !isFile(link.slice(files.length)) : !known.includes(link))), []);
+  // What GitHub makes a link of by itself.
+  assert.deepEqual(text.match(/(?:https?:\/\/|www\.)[^\s"'<>()[\]]+/g).filter((address) => !links.includes(address)), []);
+  assert.deepEqual(text.match(/[\w.+-]+@[\w.-]*\w/g).filter((address) => !['security@sendoink.com', manifest.bugs.email].includes(address)), []);
+});
+
+test('the versions of Node.js the page names are those that every change is tested on, and the oldest is the one the package asks for', () => {
+  const versions = JSON.parse(read('.github/workflows/test.yml').match(/^ +node: (\[.*\])$/m)[1]);
+  const oldest = Math.min(...versions);
+
+  assert.deepEqual([...prose.matchAll(/\bNode(?:\.js)? v?(\d+(?:(?:, | and )\d+)*)/g)].map(([, list]) => list.split(/, | and /).map(Number)), [[oldest], versions]);
+  assert.equal(manifest.engines.node, `>=${oldest}`);
 });

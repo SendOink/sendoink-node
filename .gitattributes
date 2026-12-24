@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# GitHub says what a repository is written in: the library, not what tests it.
+/scripts/** linguist-detectable=false
+/test/** linguist-detectable=false

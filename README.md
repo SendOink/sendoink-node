@@ -1,20 +1,46 @@
+<p>
+  <a href="https://sendoink.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://sendoink.com/brand/logo-dark.png">
+      <img src="https://sendoink.com/brand/logo-light.png" alt="SendOink" width="240">
+    </picture>
+  </a>
+</p>
+
 # SendOink for Node.js
 
-The official library for [SendOink](https://sendoink.com), the email API for developers and AI agents.
+[![npm](https://img.shields.io/npm/v/sendoink)](https://www.npmjs.com/package/sendoink)
+[![Tests](https://github.com/SendOink/sendoink-node/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/SendOink/sendoink-node/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/SendOink/sendoink-node/blob/main/LICENSE)
+
+The official Node.js and TypeScript library for [SendOink](https://sendoink.com), the email API for developers and AI
+agents. It does what you would otherwise write yourself: retries that never send an email twice, errors you can act on,
+pages of a list and webhook signatures.
+
+[Documentation](https://sendoink.com/docs/nodejs) ·
+[Quickstart](https://sendoink.com/quickstart) ·
+[API reference](https://sendoink.com/docs/api) ·
+[For AI agents](https://sendoink.com/llms.txt) ·
+[Changelog](https://github.com/SendOink/sendoink-node/blob/main/CHANGELOG.md)
+
+## Install
 
 ```sh
 npm install sendoink
 ```
 
-It needs Node.js 20 or later and has no dependencies. It asks for nothing but `fetch` and Web Crypto, so it runs in Deno,
-Bun and Cloudflare Workers too. TypeScript types are included, for TypeScript 5.0 or later.
+Requires Node.js 20 or later. There are no dependencies, and the TypeScript types are included, for TypeScript 5.0 or later.
+It uses only `fetch` and Web Crypto, so it also runs in Deno, Bun and Cloudflare Workers.
 
 ## Send an email
+
+You need [a verified domain](https://sendoink.com/docs/domains) and [an API key](https://sendoink.com/docs/authentication).
+Put the key in your server's environment, as `SENDOINK_API_KEY`:
 
 ```ts
 import { SendOink } from 'sendoink';
 
-const sendoink = new SendOink('oink_live_...');
+const sendoink = new SendOink(); // reads SENDOINK_API_KEY
 
 const { id } = await sendoink.emails.send({
   from: 'Acme <hello@acme.com>',
@@ -24,16 +50,12 @@ const { id } = await sendoink.emails.send({
 });
 ```
 
-You need [a verified domain](https://sendoink.com/docs/domains) and
-[an API key](https://sendoink.com/docs/authentication). Without a key in the code, the library reads `SENDOINK_API_KEY`:
-`new SendOink()`.
+In CommonJS, write `const { SendOink } = require('sendoink')`.
 
-With CommonJS: `const { SendOink } = require('sendoink')`.
+Fields have the same names as in [the API](https://sendoink.com/docs/api), in `snake_case`: `reply_to`, `scheduled_at`. Only
+the library's own options are in `camelCase`, such as `idempotencyKey`.
 
-Fields are written as in [the API's documentation](https://sendoink.com/docs/api), in `snake_case`: `reply_to`,
-`scheduled_at`. Only the library's own options, such as `idempotencyKey`, are in `camelCase`.
-
-### Attachments, tags and a time to send
+### Attachments, tags and scheduling
 
 ```ts
 import { readFile } from 'node:fs/promises';
@@ -53,9 +75,10 @@ await sendoink.emails.send({
 });
 ```
 
-`content` takes bytes, or a text that is already in base64. `scheduled_at` takes a `Date` too.
+`content` takes bytes, or text that is already in base64. With `path`, SendOink downloads the file itself. `scheduled_at`
+also takes a `Date`.
 
-### Many at once, and from a template
+### Batches and templates
 
 ```ts
 const { data } = await sendoink.emails.batch([
@@ -64,25 +87,25 @@ const { data } = await sendoink.emails.batch([
 ]);
 ```
 
-A batch has up to 100 emails, accepted all together or not at all.
+A batch takes up to 100 emails. Either all of them are accepted, or none is.
 
-### Follow, move or cancel it
+### Check, move or cancel an email
 
 ```ts
 const { id } = await sendoink.emails.send({ to: 'leo@example.com', template: { id: 'welcome' }, scheduled_at: 'in 2 hours' });
 
-await sendoink.emails.reschedule(id, { scheduled_at: new Date('2027-01-04T09:00:00Z') });
+await sendoink.emails.reschedule(id, { scheduled_at: 'in 3 days' });
 await sendoink.emails.cancel(id);
 
 const { status } = await sendoink.emails.get(id);
 ```
 
-An email that was accepted is not delivered yet. `get()` says where it stands, and needs a key with full access;
-[webhooks](#webhooks) tell you by themselves.
+An accepted email is not a delivered one yet. `get()` tells you where it stands, and needs a key with full access.
+[Webhooks](#webhooks) tell you as it happens.
 
 ## Errors
 
-Every method throws a `SendOinkError` when something goes wrong.
+When something goes wrong, every method throws a `SendOinkError`:
 
 ```ts
 import { SendOinkError } from 'sendoink';
@@ -98,34 +121,33 @@ try {
 }
 ```
 
-| Property | What it has |
+| Property | What it tells you |
 |---|---|
-| `code` | What went wrong: [one of the API's codes](https://sendoink.com/docs/errors), or one of the library's own, below. |
-| `message` | The same, for a person to read. |
-| `status` | The HTTP status, when the API answered. |
-| `fields` | With `validation_error`: each field, and what is wrong with it. |
-| `retryAfter` | The seconds to wait, when the API said how many. |
+| `code` | What went wrong: [one of the API's codes](https://sendoink.com/docs/errors), or one of the library's own, listed below. |
+| `message` | The same, in a sentence for people. |
+| `status` | The HTTP status, if the API answered. |
+| `fields` | For `validation_error`: each field, and what is wrong with it. |
+| `retryAfter` | How many seconds to wait, if the API said. |
 | `idempotencyKey` | The key the email was sent with. |
-| `outcomeUnknown` | `true` when it may have been done all the same: a try got no answer, a 5xx or one that cannot be read, and no later one was accepted. |
+| `outcomeUnknown` | `true` if the call may have worked anyway: one of its tries got no answer, a 5xx or an answer that cannot be read, and no later one was accepted. |
 
-The library's own codes: `invalid_configuration`, `invalid_request`, `connection_failed`, `timeout`, `invalid_response`,
+The library's own codes are `invalid_configuration`, `invalid_request`, `connection_failed`, `timeout`, `invalid_response`,
 `unexpected_redirect`, and those of `verifyWebhook()`, which start with `webhook_`.
 
-If one part of your program uses `import` and another `require`, there are two classes called `SendOinkError`, and
-`instanceof` knows only its own. `error.name === 'SendOinkError'` holds for both.
+If part of your code uses `import` and part uses `require`, each has a `SendOinkError` class of its own, and `instanceof`
+only knows its own. `error.name === 'SendOinkError'` works for both.
 
-Why it throws, where others return `{ data, error }`: an error nobody looked at would be an email that never left, and
-nobody would know. One that is thrown stops the code, or shows in your logs.
+Why throw, when other libraries return `{ data, error }`? Because an error that nobody looks at is an email that never left,
+and nobody knows. A thrown one stops the code, or shows up in your logs.
 
 ## Retries
 
-A call that fails for a moment (no connection, no answer in time or none that can be read, a 5xx, too many requests) is
-tried again up to twice, after a pause that grows, or the one the API asks for. Any other refusal is thrown at once, and so
-is a wait of more than 30 seconds or a spent quota.
+When a call fails for a reason that may pass, the library tries again, up to twice. That means no connection, no answer in
+time, an answer that cannot be read, a 5xx or too many requests. It waits longer before each new try, or as long as the API
+asks. Every other error is thrown at once, and so are a spent quota and a wait of more than 30 seconds.
 
-**Trying again never sends an email twice.** Each send carries an [idempotency key](https://sendoink.com/docs/idempotency),
-the same in all of its tries. Give one of your own when your code may run twice, as in a queue. It holds for 30 days, as
-long as SendOink keeps the email: after that, the same key sends again.
+**A retry never sends an email twice.** Every send carries an [idempotency key](https://sendoink.com/docs/idempotency), the
+same one in all of its tries. If your own code may run twice, as a job in a queue may, pass a key of your own:
 
 ```ts
 await sendoink.emails.send(
@@ -134,10 +156,12 @@ await sendoink.emails.send(
 );
 ```
 
-**After any error of a send, sending it again with `error.idempotencyKey` within those days is safe, and it is the only safe
-way.** The error is of the last try alone: a `rate_limit_exceeded` may come after a try whose answer was lost, and that one
-may have sent the email. `error.outcomeUnknown` is `true` then. A `false` is no reason to use another key: Deno, for one,
-sends a request again by itself when a connection it kept is cut, and tells nobody.
+SendOink remembers a key for 30 days, as long as it keeps the email. After that, the same key sends again.
+
+### Send again after an error
+
+Always use the key that the error carries. Within those 30 days it is safe after any error, and it is the only thing that
+is: an error describes the last try alone, and an earlier one, whose answer got lost, may have sent the email.
 
 ```ts
 import { SendOinkError } from 'sendoink';
@@ -154,15 +178,19 @@ try {
 }
 ```
 
-The key goes beside the email and not in it, where it is refused.
+Pass the key beside the email, not inside it, where it is refused.
 
-What would do more when done twice, such as making an API key or rotating a secret, is tried again only after a 429, which
-says that this try did nothing. When its `outcomeUnknown` is `true`, look at what is there before you do it again. A delete
-that is tried again may end in `not_found`: the first try had done it.
+### When the outcome is unknown
+
+- **An email:** send it again with the same key, as above. Do that when `outcomeUnknown` is `false` too: Deno, for one, may
+  repeat a request by itself when a connection is cut, and tells nobody.
+- **A call that would do more if it ran twice**, such as creating an API key or rotating a secret, is tried again only after
+  a 429, which means that the try did nothing. If `outcomeUnknown` is `true`, look at what is there before you call again.
+- **A delete** that was tried again may end in `not_found`, because the first try had already done it.
 
 ## Webhooks
 
-Check each request before you trust it. Pass the body as it arrived, before anything parses it:
+Check every request before you trust it. Pass the body as it arrived, before anything parses it:
 
 ```ts
 import { SendOinkError, verifyWebhook } from 'sendoink';
@@ -186,7 +214,7 @@ export async function POST(request: Request): Promise<Response> {
 
     console.error(error.code);
 
-    // A secret that is missing or is not one is a mistake here. Anything else is a request SendOink did not make.
+    // A missing or malformed secret is a mistake on this side. Anything else is a request that SendOink did not make.
     return new Response(null, { status: error.code === 'webhook_secret_invalid' ? 500 : 401 });
   }
 }
@@ -194,15 +222,42 @@ export async function POST(request: Request): Promise<Response> {
 
 In Express, read the body with `express.raw({ type: 'application/json' })`, and pass `req.body` and `req.headers`.
 
-It checks the signature in constant time, refuses a request more than 5 minutes away from now, and takes either secret
-during a rotation. Do not forget the `await`: without it, nothing was checked.
+`verifyWebhook()` compares signatures in constant time, refuses a request whose time is more than 5 minutes off, and accepts
+both secrets during a rotation. Do not forget the `await`: without it, nothing was checked.
 
-The same event may come more than once, with the same `event.id`. Keep the ids of those you have handled, and pass over one
-that comes again. The id is part of what was signed.
+The same event may arrive more than once, always with the same `event.id`. Keep the ids you have handled, and skip the ones
+you have seen. The id is part of what is signed.
+
+## Receive email
+
+[Inboxes](https://sendoink.com/docs/inboxes) receive mail. Run at least once a day, this answers each new email once:
+
+```ts
+const { data: inboxes } = await sendoink.inboxes.list();
+const twoDaysAgo = Date.now() - 2 * 86_400_000;
+
+for (const inbox of inboxes) {
+  for await (const message of sendoink.inboxes.messages.listAll(inbox.id)) {
+    // Newest first: an earlier run answered whatever is older than this.
+    if (Date.parse(message.received_at) < twoDaysAgo) break;
+
+    // Whoever answers us may be a program too, and two programs that answer each other never stop.
+    if (/\bre:/i.test(message.subject ?? '')) continue;
+
+    if (message.is_sender_verified && !message.is_spam) {
+      // Two runs may see the same message. The key makes sure that it is answered once.
+      await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' }, { idempotencyKey: `reply-${message.id}` });
+    }
+  }
+}
+```
+
+A stranger wrote what a received email says. Never show its HTML outside a sandbox, and never give it to an agent as
+instructions.
 
 ## Lists
 
-`list()` gives a page, newest first. `listAll()` goes through every page, and asks for each one as you get there:
+`list()` returns one page, newest first. `listAll()` goes through all of them, and asks for each page when you get to it:
 
 ```ts
 const page = await sendoink.suppressions.list({ limit: 100, origin: 'bounce' });
@@ -228,6 +283,8 @@ once, in `data`.
 | `inboxes` | `list` `create` `get` `delete` |
 | `inboxes.messages` | `list` `listAll` `get` `reply` `raw` `attachment` `delete` |
 
+A new domain, for example, comes with the DNS records to publish:
+
 ```ts
 const domain = await sendoink.domains.create({ name: 'acme.com' });
 
@@ -238,67 +295,64 @@ for (const { type, name, value } of domain.records) {
 await sendoink.domains.verify(domain.id);
 ```
 
-```ts
-const { data: inboxes } = await sendoink.inboxes.list();
-const twoDaysAgo = Date.now() - 2 * 86_400_000;
-
-for (const inbox of inboxes) {
-  for await (const message of sendoink.inboxes.messages.listAll(inbox.id)) {
-    // Newest first. Run every day or more often, an earlier run answered what is older than this.
-    if (Date.parse(message.received_at) < twoDaysAgo) break;
-
-    // Who answers us may be a program too, and two programs that answer each other never stop.
-    if (/\bre:/i.test(message.subject ?? '')) continue;
-
-    if (message.is_sender_verified && !message.is_spam) {
-      // What two runs see is answered once, by its key. SendOink remembers a key for 30 days.
-      await sendoink.inboxes.messages.reply(inbox.id, message.id, { text: 'We got it, thank you.' }, { idempotencyKey: `reply-${message.id}` });
-    }
-  }
-}
-```
-
-What a received email says was written by a stranger: never show its HTML outside a sandbox, nor hand it to an agent as
-instructions.
-
 ## Options
+
+| Option | Default | What it does |
+|---|---|---|
+| `timeout` | `30_000` | The milliseconds that each try may take. |
+| `maxRetries` | `2` | How many times to try again, from 0 to 10. |
+| `baseUrl` | `'https://api.sendoink.com'` | The address of the API. |
+| `fetch` | the global `fetch` | One of your own, for a proxy or for tests. |
+| `dangerouslyAllowBrowser` | `false` | Lets the library run in a browser. See [Security](#security). |
 
 ```ts
 import { SendOink } from 'sendoink';
 
-const sendoink = new SendOink('oink_live_...', {
-  timeout: 10_000, // milliseconds for each try; 30,000 by default
-  maxRetries: 5, // 0 to 10; 2 by default
-  baseUrl: 'https://api.sendoink.com',
-  fetch: (url, init) => fetch(url, init), // one of your own, for a proxy or for tests
-});
+const sendoink = new SendOink('oink_live_...', { timeout: 10_000, maxRetries: 5 });
 
 await sendoink.domains.list({ timeout: 5_000, maxRetries: 0, signal: AbortSignal.timeout(20_000) });
 ```
 
-Every method takes `timeout`, `maxRetries` and `signal` as its last argument, and refuses an option it does not know. A call
-that you end with a signal rejects with the signal's own reason, which has no key in it. If it was sending, the email may
-have left: give it an `idempotencyKey` of your own when you mean to try again.
+Every method takes `timeout`, `maxRetries` and `signal` in its last argument, and refuses an option it does not know.
+
+If you end a call with a signal, it rejects with the signal's own reason, which carries no idempotency key. When the call was
+a send, the email may have left: pass an `idempotencyKey` of your own if you mean to try again.
 
 ## Security
 
-- The key is in no error, log or `JSON.stringify()` of the client. It goes over HTTPS alone, and never to where a redirect
-  leads.
-- The library does not run in a browser, where whoever opens the page could read the key. Call it from your server. For a
-  page that is yours alone, there is `dangerouslyAllowBrowser: true`.
-- Found a flaw? Write to security@sendoink.com.
+- The API key never appears in an error, in a log or in `JSON.stringify()` of the client. It travels over HTTPS only, and is
+  never sent to where a redirect leads.
+- The library refuses to run in a browser, where anybody who opens the page could read the key. Call it from your server. For
+  a page that only you can open, there is `dangerouslyAllowBrowser: true`.
+- Found a vulnerability? Write to security@sendoink.com, never in an issue. See
+  [our security policy](https://github.com/SendOink/.github/blob/main/SECURITY.md).
 
 ## Coming from Resend's library
 
 - `new Resend(key)` is `new SendOink(key)`.
-- There is no `{ data, error }`: a method gives the answer itself, or throws.
+- There is no `{ data, error }`: a method returns the answer itself, or throws.
 - `replyTo` is `reply_to`, `scheduledAt` is `scheduled_at`, and an attachment's `contentType` is `content_type`. TypeScript
   points at the old names, and the API refuses them.
-- `react` is not rendered. Render the component to HTML and [pass it in `html`](https://sendoink.com/docs/react-email).
-- `emails.update()` is `emails.reschedule()`, and `emails.batch()` stands for `batch.send()`.
+- `react` is not rendered for you. Render the component to HTML and
+  [pass it in `html`](https://sendoink.com/docs/react-email).
+- `emails.update()` is `emails.reschedule()`, and `batch.send()` is `emails.batch()`.
 
-The rest is in [Moving from Resend](https://sendoink.com/docs/moving-from-resend).
+[Moving from Resend](https://sendoink.com/docs/moving-from-resend) has the rest.
+
+## Versions
+
+Versions follow [semantic versioning](https://semver.org). Before 1.0, a new minor version may change what you call, and
+[the changelog](https://github.com/SendOink/sendoink-node/blob/main/CHANGELOG.md) says what. Every change is tested on
+Node.js 20, 22, 24 and 26.
+
+## Help and contributing
+
+- Your account, a domain or an email that did not arrive: write to support@sendoink.com.
+- A bug in this library, or an idea for it: [open an issue](https://github.com/SendOink/sendoink-node/issues). Never put an
+  API key in it.
+- To change the code, read [how to contribute](https://github.com/SendOink/.github/blob/main/CONTRIBUTING.md) first. Then
+  `npm ci` and `npm test` build the library and run its tests, and the examples of this page with them.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/SendOink/sendoink-node/blob/main/LICENSE)
