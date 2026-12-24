@@ -381,6 +381,29 @@ assert.match(text ?? '', /Welcome/);
 With a new address each time, a test never finds the email of an earlier run, or of another test that runs at the same
 time.
 
+#### Without the network
+
+`fetch` can be any async function that returns a `Response`, so your tests can run without calling the API:
+
+```ts
+import assert from 'node:assert/strict';
+import { SendOink } from 'sendoink';
+
+let sent = '';
+
+const sendoink = new SendOink('oink_test_key', {
+  fetch: async (url, init) => {
+    sent = String(init.body);
+
+    return Response.json({ id: '019b4f0a-7c1e-7d3a-9f52-3b8e6a4c2d10' });
+  },
+});
+
+await sendoink.emails.send({ from: 'hello@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' });
+
+assert.equal(JSON.parse(sent).to, 'leo@example.com');
+```
+
 ## Security
 
 - The API key never appears in an error, or when you log the client or pass it to `JSON.stringify()`. The key travels

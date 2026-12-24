@@ -360,6 +360,23 @@ testExample('sandbox.emails.list(', 'the sandbox example waits no longer for an 
   assert.equal((await rejection(run({ ...given, sendoink: new SendOink(KEY, { timeout: 5000, maxRetries: 0 }) }))).name, 'TimeoutError');
 });
 
+testExample('oink_test_key', 'the example without the network asks nobody, and looks at what was sent', async (t, run) => {
+  const api = await inPlaceOfTheApi(t);
+  const { sent } = await run({}, 'sent');
+
+  assert.deepEqual(JSON.parse(sent), { from: 'hello@acme.com', to: 'leo@example.com', subject: 'Hi', text: 'Hi' });
+  assert.deepEqual(api.requests, []);
+
+  // An app that writes to somebody else does not pass it.
+  class ToAna extends SendOink {
+    constructor(key, { fetch }) {
+      super(key, { fetch: (url, init) => fetch(url, { ...init, body: init.body.replace('leo@', 'ana@') }) });
+    }
+  }
+
+  assert.equal((await rejection(run({ modules: { ...MODULES, sendoink: { SendOink: ToAna } } }))).name, 'AssertionError');
+});
+
 testExample('export async function POST', 'the webhook example tells a forgery from a mistake of its own server', async (t, run) => {
   const key = Buffer.alloc(32, 7);
   const secret = `whsec_${key.toString('base64')}`;
