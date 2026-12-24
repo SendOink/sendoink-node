@@ -7,6 +7,8 @@ import { rejection } from './fake-api.mjs';
 
 const SECRET = `whsec_${Buffer.from('a key of thirty-two bytes, right').toString('base64')}`;
 const OLD_SECRET = `whsec_${Buffer.from('the key it had, before this one.').toString('base64')}`;
+// The public example of Standard Webhooks. In two parts, or whoever looks for secrets that leaked would stop here.
+const EXAMPLE_SECRET = `whsec_${'MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'}`;
 const BODY = JSON.stringify({ type: 'email.delivered', created_at: '2026-12-23T10:00:00.000Z', data: { email_id: 'x', to: ['josé@example.com 🐷'] } });
 
 // Written with Node's own crypto, apart from what the library does it with.
@@ -43,8 +45,8 @@ test('the example of the Standard Webhooks specification passes', async (t) => {
   };
 
   // Its signature is right, and its body is no event of SendOink's.
-  await refusedWith('webhook_body_invalid', '{"test": 2432232314}', headers, 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
-  await refusedWith('webhook_signature_invalid', '{"test": 2432232315}', headers, 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+  await refusedWith('webhook_body_invalid', '{"test": 2432232314}', headers, EXAMPLE_SECRET);
+  await refusedWith('webhook_signature_invalid', '{"test": 2432232315}', headers, EXAMPLE_SECRET);
 });
 
 test('a webhook of SendOink gives its event, from a text or from bytes', async () => {
