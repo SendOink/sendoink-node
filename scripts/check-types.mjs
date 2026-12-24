@@ -18,8 +18,10 @@ if (blocks.length < 5) {
 
 const readme = blocks.map((code, index) => {
   const file = `${examples}/${index + 1}.ts`;
-  // Those that begin after the first example use the client it made.
-  writeFileSync(`${root}/${file}`, `${/\bsendoink = /.test(code) || !/\bsendoink\./.test(code) ? '' : "import { sendoink } from '../good.ts';\n"}${code}\nexport {};\n`);
+  // Those that begin after the first example use the client it made, and one that is of a test calls the reader's app.
+  const client = /\bsendoink = /.test(code) || !/\bsendoink\./.test(code) ? '' : "import { sendoink } from '../good.ts';\n";
+  const app = /\bsignUp\(/.test(code) ? 'declare function signUp(address: string): Promise<void>;\n' : '';
+  writeFileSync(`${root}/${file}`, `${client}${app}${code}\nexport {};\n`);
   return file;
 });
 

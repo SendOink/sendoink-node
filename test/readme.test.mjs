@@ -24,7 +24,7 @@ const prose = page.replace(/\s+/g, ' ');
 const API = 'https://api.sendoink.com';
 const INVOICE = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
 // All that an example may import. The file that one of them attaches is made up.
-const MODULES = { sendoink: library, 'node:fs/promises': { readFile: async (path) => ({ 'invoice.pdf': INVOICE })[path] } };
+const MODULES = { sendoink: library, 'node:assert/strict': assert, 'node:fs/promises': { readFile: async (path) => ({ 'invoice.pdf': INVOICE })[path] } };
 
 // Where the first example looks for it. Each file of tests is a process of its own.
 process.env.SENDOINK_API_KEY = KEY;
@@ -44,7 +44,7 @@ function example(text) {
  */
 function runCode(code, given, ...names) {
   const plain = code
-    .replace(/^import (\{.*\}) from ('.*');$/gm, 'const $1 = modules[$2];')
+    .replace(/^import (\{.*\}|\w+) from ('.*');$/gm, 'const $1 = modules[$2];')
     .replace(/^export /gm, '')
     .replace('(request: Request): Promise<Response>', '(request)')
     .replace('SECRET!', 'SECRET');
@@ -292,6 +292,74 @@ testExample('inboxes.messages.reply(', 'the inbox example, run every day, answer
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
 });
 
+/** What a test of an app runs with: an app that keeps the addresses it is given, and a clock that only the waits move. */
+function testOfAnApp() {
+  const addresses = [];
+  const limit = new AbortController();
+  const timeIsOver = () => limit.abort(new DOMException('The time is over.', 'TimeoutError'));
+  const clock = { now: 0, end: Infinity };
+  const signUp = async (address) => addresses.push(address);
+  const timeout = (milliseconds) => {
+    clock.end = clock.now + milliseconds;
+    // Ten real seconds end it too, or an example that never waits would go on for ever.
+    return AbortSignal.any([limit.signal, AbortSignal.timeout(10_000)]);
+  };
+  const setTimeout = async (milliseconds, _, { signal }) => {
+    clock.now += milliseconds;
+    if (clock.now >= clock.end) timeIsOver();
+    signal.throwIfAborted();
+  };
+
+  return { addresses, clock, timeIsOver, given: { signUp, AbortSignal: { timeout }, modules: { ...MODULES, 'node:timers/promises': { setTimeout } } } };
+}
+
+const NO_EMAIL = { body: { data: [], has_more: false } };
+const ONE_EMAIL = { body: { data: [{ id: ID }], has_more: false } };
+
+testExample('sandbox.emails.list(', 'the sandbox example reads the email that went to the address it gave the app, once it is there', async (t, run) => {
+  const api = await inPlaceOfTheApi(t, NO_EMAIL, NO_EMAIL, ONE_EMAIL, { body: { id: ID, text: 'Welcome, Leo.' } });
+  const { given, addresses, clock } = testOfAnApp();
+  await run(given);
+
+  const search = [`GET /sandbox/emails?to=${encodeURIComponent(addresses[0])}`];
+  assert.equal(addresses.length, 1);
+  assert.deepEqual(asked(api), [search, search, search, [`GET /sandbox/emails/${ID}`]]);
+  assert.ok(clock.now <= 3000, `${clock.now} milliseconds for three looks`);
+});
+
+testExample('sandbox.emails.list(', 'the sandbox example gives each test an address of its own, and fails after ten seconds without an email', async (t, run) => {
+  const api = await inPlaceOfTheApi(t, NO_EMAIL);
+  const tests = [testOfAnApp(), testOfAnApp()];
+
+  for (const { given, clock } of tests) {
+    api.requests.length = 0;
+
+    assert.equal((await rejection(run(given))).name, 'TimeoutError');
+    assert.equal(clock.now, 10_000);
+    assert.ok(api.requests.length >= 9, `it looked ${api.requests.length} times`);
+  }
+
+  assert.equal(new Set(tests.flatMap(({ addresses }) => addresses)).size, 2);
+});
+
+testExample('sandbox.emails.list(', 'the sandbox example fails when the email says something else, or nothing', async (t, run) => {
+  const texts = ['Your receipt', '', null];
+  await inPlaceOfTheApi(t, ...texts.flatMap((text) => [ONE_EMAIL, { body: { id: ID, text } }]));
+
+  for (const text of texts) {
+    assert.equal((await rejection(run(testOfAnApp().given))).name, 'AssertionError', String(text));
+  }
+});
+
+testExample('sandbox.emails.list(', 'the sandbox example waits no longer for an API that does not answer', async (t, run) => {
+  const { given, timeIsOver } = testOfAnApp();
+
+  // It is asked, and the ten seconds end. The library's own timeout would come later, with an error of the library's.
+  await inPlaceOfTheApi(t, () => timeIsOver());
+
+  assert.equal((await rejection(run({ ...given, sendoink: new SendOink(KEY, { timeout: 5000, maxRetries: 0 }) }))).name, 'TimeoutError');
+});
+
 testExample('export async function POST', 'the webhook example tells a forgery from a mistake of its own server', async (t, run) => {
   const key = Buffer.alloc(32, 7);
   const secret = `whsec_${key.toString('base64')}`;
@@ -424,6 +492,11 @@ test('the table of methods has every method of every resource, and no other', ()
   // And the methods it names for a key without full access.
   const [, allowed] = prose.match(/ a key can use only (.*?)\. /);
   assert.deepEqual(quoted(allowed).filter((method) => resourcesWith(method).length !== 1), []);
+
+  // And those for a test key.
+  const [, ofEmails, resource] = prose.match(/ A test key can use only (.*?) of `emails`, and `([\w.]+)`\. /);
+  assert.deepEqual(quoted(ofEmails).filter((method) => !methods.includes(`emails.${method}`)), []);
+  assert.ok(methods.includes(`${resource}.list`), resource);
 });
 
 test('the table of options has every one there is, with the default it has', async (t) => {
@@ -480,7 +553,7 @@ test('the table of an error has every property there is, and the codes listed un
 });
 
 // The pages of the docs that it leads to. No test here can tell whether one is there: open it before you add it.
-const DOCS = ['api', 'authentication', 'domains', 'errors', 'idempotency', 'inboxes', 'moving-from-resend', 'nodejs', 'react-email', 'templates'];
+const DOCS = ['api', 'authentication', 'domains', 'errors', 'idempotency', 'inboxes', 'moving-from-resend', 'nodejs', 'react-email', 'sandbox', 'templates'];
 
 test('every link leads to a place that is known to be there', () => {
   const repository = manifest.repository.url.replace(/^git\+|\.git$/g, '');

@@ -302,7 +302,7 @@ for await (const { email, origin } of sendoink.suppressions.listAll()) {
 ## Every method
 
 Without [full access](https://sendoink.com/docs/authentication), a key can use only `send`, `batch`, `reschedule`,
-`cancel` and `reply`.
+`cancel` and `reply`. A test key can use only `send`, `batch` and `get` of `emails`, and `sandbox.emails`.
 
 | | |
 |---|---|
@@ -350,6 +350,36 @@ Every method takes `timeout`, `maxRetries` and `signal` in its last argument, an
 
 If you abort a call with `signal`, it rejects with the signal's own reason, which carries no idempotency key. If the
 call was a send, the email may have been sent anyway: pass an `idempotencyKey` of your own if you mean to try again.
+
+### In your tests
+
+#### With the sandbox
+
+With a test key in `SENDOINK_API_KEY`, every email that your app sends goes to
+[the sandbox](https://sendoink.com/docs/sandbox), not to its recipients, and your tests can read it there:
+
+```ts
+import assert from 'node:assert/strict';
+import { setTimeout } from 'node:timers/promises';
+
+const address = `${crypto.randomUUID()}@example.com`;
+await signUp(address); // your app, which sends the email
+
+// An app may send in the background: ask again, for ten seconds at most.
+const signal = AbortSignal.timeout(10_000);
+let email;
+
+while (!email) {
+  await setTimeout(500, null, { signal });
+  [email] = (await sendoink.sandbox.emails.list({ to: address }, { signal })).data;
+}
+
+const { text } = await sendoink.sandbox.emails.get(email.id);
+assert.match(text ?? '', /Welcome/);
+```
+
+With a new address each time, a test never finds the email of an earlier run, or of another test that runs at the same
+time.
 
 ## Security
 
