@@ -10,7 +10,7 @@
 #          npm ci --ignore-scripts && npm pack
 #
 #   4. On npmjs.com, under Staged Packages, approve the version if its shasum is that one. Reject it if it is not, and any
-#      version that nobody asked for.
+#      version that nobody asked for. Its page on GitHub is made by itself then (release.yml).
 #
 # The workflow refuses a tag that is not the version in package.json, or not on main. That guards against a slip, and not
 # against somebody who may push: a tag runs this file as it is in the commit the tag points to, checks taken out and all.

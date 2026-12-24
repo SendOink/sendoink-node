@@ -80,6 +80,17 @@ test('one job alone may stage, and it runs nothing that came with the code', () 
   assert.ok(!/checkout|npm (?:ci|install|run|test|pack)/.test(stage));
 });
 
+test('the page of a version is made by a job that may do nothing on npm, once the version is there', () => {
+  const workflow = read('.github/workflows/release.yml');
+
+  assert.match(workflow, /^permissions: \{\}$/m);
+  assert.deepEqual(workflow.match(/^ +[a-z-]+: (?:read|write)(?:-all)?$/gm), ['      contents: write']);
+  assert.deepEqual(workflow.match(/run: .*/g), ['run: sh .github/release.sh']);
+  // Neither a request from outside starts it, nor is there anything in it that a request could take.
+  assert.ok(!/pull_request|id-token|environment:|secrets\./.test(workflow));
+  assert.match(read('.github/release.sh'), /until is_out "\$version"; do[^]*?done[^]*?gh release create "\$tag" --verify-tag /);
+});
+
 test('every action is GitHub\'s own, and held to a commit', () => {
   for (const file of files('.github/workflows')) {
     for (const [, action] of readFileSync(file, 'utf8').matchAll(/uses: (.*)/g)) {
