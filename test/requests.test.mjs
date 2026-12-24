@@ -200,7 +200,20 @@ test('an id that would lead to another address is refused before anything is sen
   const api = await fakeApi(t, { body: { id: ID } });
   const client = api.client();
 
-  for (const id of ['', '.', '..', undefined, null, {}, [], [ID], NaN, -1, 1.5, true, '\ud800']) {
+  for (const [id, what] of [
+    ['', '""'],
+    ['.', '"."'],
+    ['..', '".."'],
+    [undefined, 'undefined'],
+    [null, 'null'],
+    [{}, 'an object'],
+    [[ID], 'an array'],
+    [NaN, '"NaN"'],
+    [-1, '"-1"'],
+    [1.5, '"1.5"'],
+    [true, 'a boolean'],
+    ['\ud800'],
+  ]) {
     for (const call of [
       () => client.emails.get(id),
       () => client.emails.cancel(id),
@@ -219,6 +232,7 @@ test('an id that would lead to another address is refused before anything is sen
       const error = await rejection(promise);
 
       assert.equal(error.code, 'invalid_request', `${String(id)}: ${error}`);
+      assert.equal(error.message, what === undefined ? 'The id contains half a character (a lone surrogate), which UTF-8 cannot encode.' : `Expected an id, but got ${what}.`);
       assert.equal(error.status, undefined);
     }
   }
@@ -337,10 +351,10 @@ test('a date that a list begins at goes as one of a body, to the millisecond, an
 
   // Written as a text, each would be another one, and the list too.
   for (const [filter, message] of [
-    [{ subject: /receipt/i }, /^subject is of the type RegExp/],
-    [{ subject: () => 'receipt' }, /^subject is a function/],
-    [{ to: new Set(['leo@example.com']) }, /^to is of the type Set/],
-    [{ limit: NaN }, /^limit is NaN/],
+    [{ subject: /receipt/i }, /^subject is a value of type RegExp/],
+    [{ subject: () => 'receipt' }, /^subject is a function, which JSON cannot hold\.$/],
+    [{ to: new Set(['leo@example.com']) }, /^to is a value of type Set/],
+    [{ limit: NaN }, /^limit is NaN, which JSON cannot hold\.$/],
   ]) {
     assert.match((await rejection(sandbox.emails.list(filter))).message, message);
   }
@@ -409,44 +423,44 @@ test('what JSON would change or lose in silence is refused before anything is se
     [{ scheduled_at: new Date('nonsense') }, /^scheduled_at is an invalid date/],
     [{ scheduled_at: { toJSON: () => null } }, /^scheduled_at is an invalid date/],
     [{ scheduled_at: { toJSON() {} } }, /^scheduled_at is an invalid date/],
-    [{ headers: { toJSON: () => new Map([['X-A', '1']]) } }, /^headers is of the type Map/],
+    [{ headers: { toJSON: () => new Map([['X-A', '1']]) } }, /^headers is a value of type Map/],
     [{ template: { id: 'a', variables: { toJSON: () => ({ TOTAL: NaN }) } } }, /^template\.variables\.TOTAL is NaN/],
     [{ template: { id: ID, variables: { TOTAL: NaN } } }, /^template\.variables\.TOTAL is NaN/],
     [{ template: { id: ID, variables: { TOTAL: -Infinity } } }, /^template\.variables\.TOTAL is -Infinity/],
-    [{ html: Buffer.from('<p>') }, /^html is bytes/],
-    [{ html: new ArrayBuffer(3) }, /^html is bytes/],
+    [{ html: Buffer.from('<p>') }, /^html is bytes, but JSON has only text\. .*TextDecoder\. Files go in the content of attachments\.$/],
+    [{ html: new ArrayBuffer(3) }, /^html is bytes, but JSON has only text\. .*TextDecoder\. Files go in the content of attachments\.$/],
     [{ tags: [{ name: 'a', value: new Uint16Array(3) }] }, /^tags\.0\.value is bytes/],
     [{ content: Buffer.from('a') }, /^content is bytes/],
-    [{ headers: new Headers(entries) }, /^headers is of the type Headers/],
-    [{ headers: new Map(entries) }, /^headers is of the type Map/],
-    [{ headers: new URLSearchParams(entries) }, /^headers is of the type URLSearchParams/],
-    [{ headers: form }, /^headers is of the type FormData/],
-    [{ to: new Set(['leo@example.com']) }, /^to is of the type Set/],
-    [{ to: ['ana@example.com', new Set(['leo@example.com'])] }, /^to\.1 is of the type Set/],
+    [{ headers: new Headers(entries) }, /^headers is a value of type Headers/],
+    [{ headers: new Map(entries) }, /^headers is a value of type Map/],
+    [{ headers: new URLSearchParams(entries) }, /^headers is a value of type URLSearchParams/],
+    [{ headers: form }, /^headers is a value of type FormData/],
+    [{ to: new Set(['leo@example.com']) }, /^to is a value of type Set/],
+    [{ to: ['ana@example.com', new Set(['leo@example.com'])] }, /^to\.1 is a value of type Set/],
     // A text made from a PDF is no longer a PDF.
-    [{ attachments: [{ filename: 'a', content: new Blob(['a']) }] }, /^attachments\.0\.content is of the type Blob.* lost\. Give its bytes: new Uint8Array\(await file\.arrayBuffer\(\)\)\.$/],
-    [{ attachments: [{ filename: 'a', content: new File(['a'], 'a.pdf') }] }, /^attachments\.0\.content is of the type File.*Give its bytes/],
-    [{ attachments: [{ filename: 'a', content: new Response('a').body }] }, /^attachments\.0\.content is of the type ReadableStream.*Give its bytes/],
-    [{ attachments: [{ filename: 'a', content: Readable.from(['a']) }] }, /^attachments\.0\.content is of the type Readable.*Give its bytes/],
-    [{ html: new Blob(['a']) }, /^html is of the type Blob.*a text made from it\.$/],
-    [{ template: { id: ID, variables: { NAME: new Greeting() } } }, /^template\.variables\.NAME is of the type Greeting/],
-    [{ template: { id: ID, variables: { NAME: new Error('x') } } }, /^template\.variables\.NAME is of the type Error/],
-    [{ template: { id: ID, variables: new Sealed() } }, /^template\.variables is of the type Sealed, and what it holds would be lost\. /],
+    [{ attachments: [{ filename: 'a', content: new Blob(['a']) }] }, /^attachments\.0\.content is a value of type Blob, and JSON would lose what it holds\. Pass its bytes: new Uint8Array\(await file\.arrayBuffer\(\)\)\.$/],
+    [{ attachments: [{ filename: 'a', content: new File(['a'], 'a.pdf') }] }, /^attachments\.0\.content is a value of type File.*Pass its bytes/],
+    [{ attachments: [{ filename: 'a', content: new Response('a').body }] }, /^attachments\.0\.content is a value of type ReadableStream.*Pass its bytes/],
+    [{ attachments: [{ filename: 'a', content: Readable.from(['a']) }] }, /^attachments\.0\.content is a value of type Readable.*Pass its bytes/],
+    [{ html: new Blob(['a']) }, /^html is a value of type Blob, and JSON would lose what it holds\. Pass a plain object, an array or a string made from it\.$/],
+    [{ template: { id: ID, variables: { NAME: new Greeting() } } }, /^template\.variables\.NAME is a value of type Greeting/],
+    [{ template: { id: ID, variables: { NAME: new Error('x') } } }, /^template\.variables\.NAME is a value of type Error/],
+    [{ template: { id: ID, variables: new Sealed() } }, /^template\.variables is a value of type Sealed, and JSON would lose what it holds\. /],
     // With a field of its own to show, and the rest where JSON does not look.
-    [{ template: { id: ID, variables: new Failure('x') } }, /^template\.variables is of the type Error/],
-    [{ template: { id: ID, variables: new Order() } }, /^template\.variables is of the type Order.*lost: currency/],
-    [{ template: { id: ID, variables: new LargeOrder() } }, /^template\.variables is of the type LargeOrder.*lost: currency/],
-    [{ template: { id: ID, variables: Object.create({ TOTAL: 10 }, { NAME: { value: 'Leo', enumerable: true } }) } }, /^template\.variables is of the type Object.*lost: TOTAL/],
-    [{ headers: Object.assign(new Map(entries), { 'X-A': 'a' }) }, /^headers is of the type Map/],
+    [{ template: { id: ID, variables: new Failure('x') } }, /^template\.variables is a value of type Error/],
+    [{ template: { id: ID, variables: new Order() } }, /^template\.variables is a value of type Order, and JSON would lose what it holds: currency\. /],
+    [{ template: { id: ID, variables: new LargeOrder() } }, /^template\.variables is a value of type LargeOrder, and JSON would lose what it holds: currency\. /],
+    [{ template: { id: ID, variables: Object.create({ TOTAL: 10 }, { NAME: { value: 'Leo', enumerable: true } }) } }, /^template\.variables is a value of type Object, and JSON would lose what it holds: TOTAL\. /],
+    [{ headers: Object.assign(new Map(entries), { 'X-A': 'a' }) }, /^headers is a value of type Map/],
     [{ template: { id: ID, variables: { TOTAL: new Number(NaN) } } }, /^template\.variables\.TOTAL is NaN/],
-    [{ template: { id: ID, variables: { NAME: /x/ } } }, /^template\.variables\.NAME is of the type RegExp/],
+    [{ template: { id: ID, variables: { NAME: /x/ } } }, /^template\.variables\.NAME is a value of type RegExp/],
     // What React's own renderers give, when nobody waited for them.
-    [{ html: Promise.resolve('<p>Hi</p>') }, /^html is a promise.*await/],
+    [{ html: Promise.resolve('<p>Hi</p>') }, /^html is a promise: await it first\.$/],
     [{ html: () => '<p>Hi</p>' }, /^html is a function/],
     [{ subject: Symbol('x') }, /^subject is a symbol/],
     [{ tags: 10n }, /^tags is a bigint/],
-    [{ to: ['leo@example.com', undefined] }, /^to\.1 is undefined/],
-    [circular, /^headers holds itself/],
+    [{ to: ['leo@example.com', undefined] }, /^to\.1 is undefined, which JSON cannot hold\.$/],
+    [circular, /^headers contains itself, which JSON cannot hold\.$/],
     [{ get cc() { throw new TypeError('gone'); } }, /cannot be written as JSON: gone/],
   ]) {
     const error = await rejection(emails.send(fields === circular ? circular : Object.defineProperties({ ...EMAIL }, Object.getOwnPropertyDescriptors(fields))));
@@ -456,9 +470,9 @@ test('what JSON would change or lose in silence is refused before anything is se
   }
 
   assert.match((await rejection(emails.batch([EMAIL, { ...EMAIL, scheduled_at: new Date(NaN) }]))).message, /^1\.scheduled_at is an invalid date/);
-  assert.match((await rejection(emails.send(new Greeting()))).message, /^What you gave is of the type Greeting/);
-  assert.match((await rejection(templates.update(ID, { variables: new Set() }))).message, /^variables is of the type Set/);
-  assert.match((await rejection(webhooks.update(ID, new Map()))).message, /^What you gave is of the type Map/);
+  assert.match((await rejection(emails.send(new Greeting()))).message, /^What you passed is a value of type Greeting/);
+  assert.match((await rejection(templates.update(ID, { variables: new Set() }))).message, /^variables is a value of type Set/);
+  assert.match((await rejection(webhooks.update(ID, new Map()))).message, /^What you passed is a value of type Map/);
 
   let deep = {};
   for (let level = 0; level < 100_000; level++) deep = { deep };
@@ -553,18 +567,17 @@ test('an idempotency key in the wrong place is refused, saying where it goes', a
   const { emails, inboxes } = api.client();
 
   for (const wrong of [{ idempotencyKey: 'order-1' }, { idempotency_key: 'order-1' }, { 'Idempotency-Key': 'order-1' }, { headers: { 'Idempotency-Key': 'order-1' } }, { headers: { 'IDEMPOTENCY-KEY': 'order-1' } }, { headers: { 'resend-idempotency-key': 'order-1' } }, { headers: { 'SendOink-Idempotency-Key': 'order-1' } }]) {
-    const what = JSON.stringify(wrong);
+    const [name] = Object.keys(wrong.headers ?? wrong);
 
     for (const [call, right] of [
-      [() => emails.send({ ...EMAIL, ...wrong }), /emails\.send\(email, \{ idempotencyKey \}\)/],
-      [() => emails.batch([EMAIL, { ...EMAIL, ...wrong }]), /emails\.batch\(emails, \{ idempotencyKey \}\)/],
-      [() => inboxes.messages.reply(ID, OTHER, { text: 'Hi', ...wrong }), /reply\(inboxId, messageId, reply, \{ idempotencyKey \}\)/],
+      [() => emails.send({ ...EMAIL, ...wrong }), 'emails.send(email, { idempotencyKey })'],
+      [() => emails.batch([EMAIL, { ...EMAIL, ...wrong }]), 'emails.batch(emails, { idempotencyKey }), one key for all of them'],
+      [() => inboxes.messages.reply(ID, OTHER, { text: 'Hi', ...wrong }), 'inboxes.messages.reply(inboxId, messageId, reply, { idempotencyKey })'],
     ]) {
       const error = await rejection(call());
 
-      assert.equal(error.code, 'invalid_request', what);
-      assert.match(error.message, right, what);
-      assert.ok(!error.message.includes('order-1'));
+      assert.equal(error.code, 'invalid_request');
+      assert.equal(error.message, `${name} is inside the email, where it has no effect. Pass it beside the email: ${right}.`);
     }
   }
 
@@ -590,9 +603,10 @@ test('an option that no method knows is refused by every one of them', async (t)
       const error = await rejection(method(client, name)(...args, wrong));
 
       assert.equal(error.code, 'invalid_request', `${name} ${JSON.stringify(wrong)}`);
-      assert.ok(error.message.startsWith(`${Object.keys(wrong)[0]} is not an option`), error.message);
-      assert.match(error.message, SENDS.includes(name) ? /timeout, maxRetries, signal and idempotencyKey/ : /timeout, maxRetries and signal/);
-      assert.ok(!error.message.includes('order-1'));
+      assert.equal(
+        error.message,
+        `${Object.keys(wrong)[0]} is not an option of this call. The options are ${SENDS.includes(name) ? 'timeout, maxRetries, signal and idempotencyKey' : 'timeout, maxRetries and signal'}. They go in the last argument, in camelCase. What you send to the API goes in an argument before it.`,
+      );
     }
 
     if (!SENDS.includes(name)) {
@@ -600,7 +614,7 @@ test('an option that no method knows is refused by every one of them', async (t)
     }
 
     for (const wrong of ['order-1', 42, true, [], () => {}]) {
-      assert.match((await rejection(method(client, name)(...args, wrong))).message, /^The options are an object/, `${name} ${String(wrong)}`);
+      assert.match((await rejection(method(client, name)(...args, wrong))).message, /^Expected the options as an object, but got (a string|a number|a boolean|an array|a function)\.$/, `${name} ${String(wrong)}`);
     }
   }
 
@@ -614,7 +628,7 @@ test('a signal that is not one is refused, and never taken for a call that canno
     const error = await rejection(api.client().emails.get(ID, { signal }));
 
     assert.deepEqual([error.name, error.code], ['SendOinkError', 'invalid_request'], String(signal));
-    assert.match(error.message, /^signal is an AbortSignal/);
+    assert.equal(error.message, 'signal must be an AbortSignal, such as the signal of an AbortController.');
   }
 
   assert.equal(api.requests.length, 0);
@@ -653,14 +667,21 @@ test('an email that is nothing, or no object, is refused before anything is sent
   const api = await fakeApi(t, { body: { id: ID, data: [] } });
   const { emails, inboxes } = api.client();
 
-  for (const wrong of [null, undefined, 'Hi', 42, [EMAIL], () => EMAIL]) {
+  for (const [wrong, what] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    ['Hi', 'a string'],
+    [42, 'a number'],
+    [[EMAIL], 'an array'],
+    [() => EMAIL, 'a function'],
+  ]) {
     for (const call of [() => emails.send(wrong), () => emails.batch([wrong]), () => inboxes.messages.reply(ID, OTHER, wrong)]) {
-      assert.match((await rejection(call())).message, /^Expected an email/, String(wrong));
+      assert.equal((await rejection(call())).message, `Expected an email as an object, such as { from, to, subject, html }, but got ${what}.`);
     }
   }
 
   for (const wrong of [null, undefined, EMAIL, { emails: [EMAIL] }, new Set([EMAIL])]) {
-    assert.match((await rejection(emails.batch(wrong))).message, /^Expected a list of emails/);
+    assert.equal((await rejection(emails.batch(wrong))).message, 'Expected a list of emails: [{ from, to, subject, html }, ...].');
   }
 
   assert.equal(api.requests.length, 0);
@@ -671,22 +692,22 @@ test('a parameter that a list does not have is refused, or the list would be ano
   const { apiKeys, suppressions, inboxes, sandbox } = api.client();
 
   for (const [call, message] of [
-    [() => suppressions.list({ orgin: 'bounce' }), /^orgin is not a parameter of this list.*limit, after, before and origin/],
+    [() => suppressions.list({ orgin: 'bounce' }), /^orgin is not a parameter of this list\. The parameters are limit, after, before and origin\. Options, such as timeout, go in the argument after them\.$/],
     [() => suppressions.list({ timeout: 5000 }), /^timeout is not a parameter of this list/],
     [() => apiKeys.list({ origin: 'bounce' }), /^origin is not a parameter of this list.*limit, after and before/],
     // The API passes over it, and the first page would come back for ever.
     [() => inboxes.messages.list(ID, { before: ID }), /^before is not a parameter of this list.*limit and after/],
-    [() => suppressions.list('bounce'), /^The parameters of a list are an object/],
+    [() => suppressions.list('bounce'), /^Expected the parameters as an object, but got a string\.$/],
     [() => suppressions.listAll({ orgin: 'bounce' }).next(), /^orgin is not a parameter/],
-    [() => suppressions.listAll({ before: ID }).next(), /^before is not a parameter/],
-    [() => suppressions.listAll('bounce').next(), /^The parameters of a list are an object/],
+    [() => suppressions.listAll({ before: ID }).next(), /^before is not a parameter of listAll\(\), .*Pass after to start further on\.$/],
+    [() => suppressions.listAll('bounce').next(), /^Expected the parameters as an object, but got a string\.$/],
     [() => inboxes.messages.listAll(ID, {}, { retries: 1 }).next(), /^retries is not an option/],
     [() => sandbox.emails.list({ form: 'hello@acme.com' }), /^form is not a parameter of this list.*to, subject, since, limit and after/],
     [() => sandbox.emails.list({ before: ID }), /^before is not a parameter of this list/],
     [() => sandbox.emails.listAll({ from: 'hello@acme.com' }).next(), /^from is not a parameter/],
-    [() => sandbox.emails.listAll({ before: ID }).next(), /^before is not a parameter/],
+    [() => sandbox.emails.listAll({ before: ID }).next(), /^before is not a parameter of listAll\(\), .*Pass after to start further on\.$/],
     [() => sandbox.emails.listAll({}, { retries: 1 }).next(), /^retries is not an option/],
-    [() => sandbox.emails.list('leo@example.com'), /^The parameters of a list are an object/],
+    [() => sandbox.emails.list('leo@example.com'), /^Expected the parameters as an object, but got a string\.$/],
   ]) {
     const error = await rejection(call());
 

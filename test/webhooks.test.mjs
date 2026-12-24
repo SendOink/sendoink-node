@@ -22,11 +22,21 @@ function signed(body = BODY, options = {}) {
   return { [`${prefix}-id`]: id, [`${prefix}-timestamp`]: String(at), [`${prefix}-signature`]: sign(body, { ...options, id, at }) };
 }
 
+/** What each refusal says to whoever reads it in a log, with the request long gone. */
+const MESSAGES = {
+  webhook_headers_missing: 'The request has no webhook-id, webhook-timestamp or webhook-signature header, or its id has a dot in it, so it did not come from SendOink.',
+  webhook_timestamp_invalid: "The webhook's timestamp is more than 5 minutes off, or it is not a time. Check the clock of this server.",
+  webhook_signature_invalid: "None of the webhook's signatures matches. Pass the body exactly as it arrived, and the signing secret of this endpoint.",
+  webhook_secret_invalid: 'This is not a signing secret. A signing secret starts with whsec_ and comes with the endpoint, as signing_secret.',
+  webhook_body_invalid: 'The signature is valid, but the body is not an event: {"type", "created_at", "data"}.',
+};
+
 async function refusedWith(code, body, headers, secret = SECRET) {
   const error = await rejection(verifyWebhook(body, headers, secret));
 
   assert.ok(error instanceof SendOinkError, inspect(error));
   assert.equal(error.code, code);
+  assert.equal(error.message, MESSAGES[code]);
   assert.equal(error.status, undefined);
   assert.ok(!inspect(error, { showHidden: true }).includes(SECRET.slice(6)));
 }
@@ -227,6 +237,7 @@ test('a secret that is not one is told, and not taken for a wrong signature', as
     // The default of a missing argument would hide it.
     const error = await rejection(verifyWebhook(BODY, signed(), secret));
     assert.equal(error.code, 'webhook_secret_invalid', String(secret));
+    assert.equal(error.message, MESSAGES.webhook_secret_invalid);
   }
 });
 
@@ -235,7 +246,7 @@ test('a body already parsed is told so, and not taken for a wrong signature', as
     const error = await rejection(verifyWebhook(payload, signed(), SECRET));
 
     assert.equal(error.code, 'webhook_body_invalid');
-    assert.match(error.message, /as it arrived/);
+    assert.equal(error.message, 'Pass the body of the request as it arrived, as text or bytes, not what was parsed from it.');
   }
 });
 

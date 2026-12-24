@@ -51,9 +51,9 @@ export interface Call {
 const OPTIONS = ['timeout', 'maxRetries', 'signal'];
 
 const ABOUT_OPTIONS = {
-  all: 'The options',
+  all: 'options',
   one: 'an option of this call',
-  hint: 'They are the last argument, in camelCase. What the API is to read goes in an argument before them.',
+  hint: 'They go in the last argument, in camelCase. What you send to the API goes in an argument before it.',
 };
 
 /** The longest wait between two tries. When the API asks for more, the error says how much, and the caller decides. */
@@ -182,7 +182,7 @@ export class Transport {
     // Raced, and not only given the signal: a fetch of the caller's may not listen to it.
     const cutShort = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new SendOinkError('timeout', `The API gave no whole answer in ${timeout} milliseconds.`));
+        reject(new SendOinkError('timeout', `The API did not send a complete response within ${timeout} milliseconds.`));
         controller.abort();
       }, timeout);
       abort = () => {
@@ -213,11 +213,11 @@ export class Transport {
         throw error;
       }
 
-      throw new SendOinkError('connection_failed', `The API could not be reached, or stopped answering: ${this.#redact(reasonOf(error)).slice(0, 200)}.`);
+      throw new SendOinkError('connection_failed', `Could not reach the API, or the connection was cut: ${this.#redact(reasonOf(error)).slice(0, 200)}.`);
     }
 
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-      throw new SendOinkError('unexpected_redirect', 'The API answered with a redirect, which is not followed: your key would go to another address. Check baseUrl.', {
+      throw new SendOinkError('unexpected_redirect', 'The API responded with a redirect. The library does not follow it, because your key would go to another address. Check baseUrl.', {
         status: response.status || undefined,
       });
     }
@@ -233,7 +233,7 @@ export class Transport {
     const answer = parse(bytes);
 
     if (!isObject(answer) || !hasWhatItNeeds(answer, call.answer)) {
-      throw new SendOinkError('invalid_response', `The answer (status ${response.status}) is not one of the API's. Check baseUrl, and any proxy on the way.`, {
+      throw new SendOinkError('invalid_response', `The response (status ${response.status}) does not come from the SendOink API. Check baseUrl, and any proxy in between.`, {
         status: response.status,
       });
     }
@@ -248,7 +248,7 @@ export class Transport {
     const answer = parse(bytes);
     const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
     const code = typeof error.code === 'string' && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : 'http_error';
-    const message = typeof error.message === 'string' && error.message !== '' ? error.message : `The API answered with status ${response.status}, and no reason.`;
+    const message = typeof error.message === 'string' && error.message !== '' ? error.message : `The API returned status ${response.status} without an error message.`;
 
     return new SendOinkError(code, this.#redact(message), {
       status: response.status,
@@ -345,7 +345,7 @@ export function timeoutOf(timeout: unknown, refuse = misconfigured): number | un
     return timeout;
   }
 
-  throw refuse(`timeout is a number of milliseconds, from 1 to ${LONGEST_TIMER}.`);
+  throw refuse(`timeout must be a number of milliseconds from 1 to ${LONGEST_TIMER}.`);
 }
 
 export function maxRetriesOf(maxRetries: unknown, refuse = misconfigured): number | undefined {
@@ -353,7 +353,7 @@ export function maxRetriesOf(maxRetries: unknown, refuse = misconfigured): numbe
     return maxRetries as number | undefined;
   }
 
-  throw refuse('maxRetries is a whole number, from 0 to 10.');
+  throw refuse('maxRetries must be a whole number from 0 to 10.');
 }
 
 function signalOf(signal: unknown): AbortSignal | undefined {
@@ -365,7 +365,7 @@ function signalOf(signal: unknown): AbortSignal | undefined {
     return signal as AbortSignal;
   }
 
-  throw refused('signal is an AbortSignal, such as the signal of an AbortController.');
+  throw refused('signal must be an AbortSignal, such as the signal of an AbortController.');
 }
 
 function idempotencyKeyOf(given: unknown): string {
@@ -377,7 +377,7 @@ function idempotencyKeyOf(given: unknown): string {
     return given;
   }
 
-  throw refused('idempotencyKey is 1 to 256 visible ASCII characters, with no spaces. Leave it out to have one made for you.');
+  throw refused('idempotencyKey must be 1 to 256 visible ASCII characters, without spaces. Leave it out, and the library makes one.');
 }
 
 /**

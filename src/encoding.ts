@@ -1,5 +1,5 @@
 import { refused, SendOinkError } from './errors.js';
-import { known } from './given.js';
+import { kindOf, known } from './given.js';
 
 /**
  * A path with each value in it encoded, so that an id can only be an id. `..` is refused: encoded it is still `..`, and
@@ -15,14 +15,13 @@ function segment(value: unknown): string {
   }
 
   if (typeof value !== 'string' || value === '' || value === '.' || value === '..') {
-    throw refused(`Expected an id, and got ${typeof value === 'string' ? JSON.stringify(value) : typeof value}.`);
+    throw refused(`Expected an id, but got ${typeof value === 'string' || typeof value === 'number' ? `"${value}"` : kindOf(value)}.`);
   }
 
   try {
     return encodeURIComponent(value);
   } catch {
-    // Half of a surrogate pair, which no address can hold.
-    throw refused('The id has characters that no address can hold.');
+    throw refused('The id contains half a character (a lone surrogate), which UTF-8 cannot encode.');
   }
 }
 
@@ -33,9 +32,9 @@ function segment(value: unknown): string {
 export function query(parameters: unknown, names: readonly string[]): string {
   const given = Object.entries(
     known(parameters, names, refused, {
-      all: 'The parameters of a list',
+      all: 'parameters',
       one: 'a parameter of this list',
-      hint: 'Options such as timeout go in the argument after them.',
+      hint: 'Options, such as timeout, go in the argument after them.',
     }),
   ).filter(([, value]) => value !== undefined && value !== null);
 
@@ -59,22 +58,14 @@ export function json(body: unknown, path = ''): string {
  * A value as JSON will have it, or a refusal of what JSON has no way to say. `within` are the objects it is in.
  */
 function written(value: unknown, path: string, within: readonly unknown[]): unknown {
-  const name = path === '' ? 'What you gave' : path;
+  const name = path === '' ? 'What you passed' : path;
 
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'undefined' && !Array.isArray(within.at(-1)))) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value) || (value === undefined && !Array.isArray(within.at(-1)))) {
     return value;
   }
 
-  if (typeof value === 'number') {
-    if (Number.isFinite(value)) {
-      return value;
-    }
-
-    throw refused(`${name} is ${value}, which is not a number JSON can hold.`);
-  }
-
   if (typeof value !== 'object') {
-    throw refused(value === undefined ? `${name} is undefined.` : `${name} is a ${typeof value}, which JSON cannot hold.`);
+    throw refused(`${name} is ${typeof value === 'number' ? value : kindOf(value)}, which JSON cannot hold.`);
   }
 
   const bytes = bytesOf(value);
@@ -84,11 +75,11 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
       return base64(bytes);
     }
 
-    throw refused(`${name} is bytes. Turn them into text first: only the content of an attachment may be bytes.`);
+    throw refused(`${name} is bytes, but JSON has only text. Decode them first, with a TextDecoder. Files go in the content of attachments.`);
   }
 
   if (within.includes(value)) {
-    throw refused(`${name} holds itself.`);
+    throw refused(`${name} contains itself, which JSON cannot hold.`);
   }
 
   const around = [...within, value];
@@ -98,7 +89,7 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
     const text: unknown = value.toJSON();
 
     if (text === null || text === undefined) {
-      throw refused(`${name} is an invalid date, or something else that JSON has no value for.`);
+      throw refused(`${name} is an invalid date, or another value that JSON cannot hold.`);
     }
 
     return written(text, path, around);
@@ -125,7 +116,7 @@ function written(value: unknown, path: string, within: readonly unknown[]): unkn
 
   if (lost !== undefined) {
     throw refused(
-      `${name} is of the type ${typeOf(value)}, and what it holds would be lost${lost}. ${isAttachment(path) ? 'Give its bytes: new Uint8Array(await file.arrayBuffer()).' : 'Give a plain object, a list or a text made from it.'}`,
+      `${name} is a value of type ${typeOf(value)}, and JSON would lose what it holds${lost}. Pass ${isAttachment(path) ? 'its bytes: new Uint8Array(await file.arrayBuffer())' : 'a plain object, an array or a string made from it'}.`,
     );
   }
 

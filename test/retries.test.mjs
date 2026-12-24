@@ -108,7 +108,7 @@ test('a key no header can hold, or that says nothing, is refused before anything
     const error = await rejection(api.client().emails.send(EMAIL, { idempotencyKey }));
 
     assert.equal(error.code, 'invalid_request', String(idempotencyKey));
-    assert.match(error.message, /idempotencyKey is 1 to 256 visible ASCII/);
+    assert.equal(error.message, 'idempotencyKey must be 1 to 256 visible ASCII characters, without spaces. Leave it out, and the library makes one.');
   }
 
   assert.equal(api.requests.length, 0);
@@ -384,7 +384,7 @@ test('no answer in time is a failure, tried again like the others, and names the
   const error = await rejection(never.client({ timeout: 5000 }).emails.send(EMAIL, { timeout: 50, maxRetries: 0 }));
 
   assert.equal(error.code, 'timeout');
-  assert.match(error.message, /50 milliseconds/);
+  assert.equal(error.message, 'The API did not send a complete response within 50 milliseconds.');
   assert.equal(error.idempotencyKey, keys(never)[0]);
 
   await rejection(never.client({ timeout: 50 }).apiKeys.create({ name: 'Store' }));

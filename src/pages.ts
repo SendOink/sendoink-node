@@ -28,7 +28,7 @@ export const PAGE = ['limit', 'after', 'before'];
  */
 export async function* everyItem<Item extends { id: string }, Query extends Omit<PageQuery, 'before'>>(query: Query | undefined, read: (query: Query | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
   if ((query as PageQuery | undefined)?.before !== undefined) {
-    throw refused('before is not a parameter of this list, which goes on to the end: start it with after.');
+    throw refused('before is not a parameter of listAll(), which goes on to the end of the list. Pass after to start further on.');
   }
 
   let after = query?.after;
@@ -46,7 +46,7 @@ export async function* everyItem<Item extends { id: string }, Query extends Omit
 
     // Without a new place to go on from, it would ask for the same page for ever.
     if (last === undefined || last === after) {
-      throw new SendOinkError('invalid_response', 'The API said there is another page, and gave nothing to ask for it with.');
+      throw new SendOinkError('invalid_response', 'The API said that there is another page, but gave no id to request it with.');
     }
 
     after = last;

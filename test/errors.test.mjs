@@ -49,7 +49,7 @@ test('an error that is not written as the API writes them keeps its status and g
     assert.ok(error instanceof SendOinkError, String(body));
     assert.equal(error.code, 'http_error', String(body));
     assert.equal(error.status, 403);
-    assert.equal(error.message, 'The API answered with status 403, and no reason.');
+    assert.equal(error.message, 'The API returned status 403 without an error message.');
     assert.equal(error.fields, undefined);
   }
 });
@@ -79,6 +79,7 @@ test('an answer that is not one of the API\'s is an error, never an email that s
     const error = await rejection(api.client({ maxRetries: 0 }).emails.send(EMAIL));
 
     assert.equal(error.code, 'invalid_response', body);
+    assert.equal(error.message, 'The response (status 200) does not come from the SendOink API. Check baseUrl, and any proxy in between.');
     assert.equal(error.status, 200);
     assert.equal(error.outcomeUnknown, true);
     assert.match(error.idempotencyKey, /^sendoink-node-/);
@@ -125,6 +126,7 @@ test('a redirect is never followed, so the key goes nowhere else', async (t) => 
       const error = await rejection(call(api.client()));
 
       assert.equal(error.code, 'unexpected_redirect');
+      assert.equal(error.message, 'The API responded with a redirect. The library does not follow it, because your key would go to another address. Check baseUrl.');
       assert.equal(error.status, status);
       // After a POST, 303 is how much of the web says that it was done.
       assert.equal(error.outcomeUnknown, error.idempotencyKey !== undefined);
@@ -161,7 +163,7 @@ test('a network failure says why, in one line and with nothing else in it', asyn
     ['text', 'no reason given'],
     [{ message: 42 }, 'no reason given'],
   ]) {
-    assert.equal((await rejection(failing(thrown))).message, `The API could not be reached, or stopped answering: ${reason}.`);
+    assert.equal((await rejection(failing(thrown))).message, `Could not reach the API, or the connection was cut: ${reason}.`);
   }
 
   assert.ok((await rejection(failing(new Error('x'.repeat(5000))))).message.length < 300);

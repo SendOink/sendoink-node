@@ -436,7 +436,7 @@ test('the table of options has every one there is, with the default it has', asy
 
   const made = async (options) => new SendOink(KEY, options);
   // It names them all when it refuses one that it does not know.
-  const known = ({ message }) => message.match(/which are (.*?)\. /)[1].split(/, | and /).sort();
+  const known = ({ message }) => message.match(/ The options are (.*?)\. /)[1].split(/, | and /).sort();
 
   assert.deepEqual(Object.keys(defaults).sort(), known(await rejection(made({ nonsense: 1 }))));
   assert.deepEqual(quoted(prose.match(/Every method takes (.*?) in its last argument/)[1]).sort(), known(await rejection((await made()).domains.list({ nonsense: 1 }))));

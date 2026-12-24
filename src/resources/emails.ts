@@ -158,7 +158,7 @@ export class Emails {
   async batch(emails: readonly BatchEmail[], options?: SendOptions): Promise<{ data: AcceptedEmail[] }> {
     return this.#transport.send(() => {
       if (!Array.isArray(emails)) {
-        throw refused('Expected a list of emails.');
+        throw refused('Expected a list of emails: [{ from, to, subject, html }, ...].');
       }
 
       return { path: '/emails/batch', body: emails.map((email) => sendable(email, 'emails.batch(emails, { idempotencyKey }), one key for all of them')), answer: 'list' };

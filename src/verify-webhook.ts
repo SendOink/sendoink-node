@@ -25,7 +25,7 @@ export async function verifyWebhook(payload: string | Uint8Array | ArrayBuffer, 
   const [id, timestamp, signatures] = signedHeaders(headers);
 
   if (!/^\d{1,12}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > TOLERANCE) {
-    throw new SendOinkError('webhook_timestamp_invalid', 'The webhook is more than 5 minutes away from now, or its webhook-timestamp is not a time. Check the clock of this server.');
+    throw new SendOinkError('webhook_timestamp_invalid', "The webhook's timestamp is more than 5 minutes off, or it is not a time. Check the clock of this server.");
   }
 
   const start = new TextEncoder().encode(`${id}.${timestamp}.`);
@@ -43,7 +43,7 @@ export async function verifyWebhook(payload: string | Uint8Array | ArrayBuffer, 
     }
   }
 
-  throw new SendOinkError('webhook_signature_invalid', 'No signature of the webhook matches. Pass the body exactly as it arrived, and the signing secret of this endpoint.');
+  throw new SendOinkError('webhook_signature_invalid', "None of the webhook's signatures matches. Pass the body exactly as it arrived, and the signing secret of this endpoint.");
 }
 
 function keyOf(secret: unknown): Uint8Array<ArrayBuffer> {
@@ -52,7 +52,7 @@ function keyOf(secret: unknown): Uint8Array<ArrayBuffer> {
   const key = written.startsWith('whsec_') ? decoded(written.slice('whsec_'.length)) : undefined;
 
   if (key === undefined || key.length < SHORTEST_KEY) {
-    throw new SendOinkError('webhook_secret_invalid', 'The signing secret is not one: it starts with whsec_ and comes with the endpoint, in signing_secret.');
+    throw new SendOinkError('webhook_secret_invalid', 'This is not a signing secret. A signing secret starts with whsec_ and comes with the endpoint, as signing_secret.');
   }
 
   return key;
@@ -62,7 +62,7 @@ function bodyOf(payload: unknown): Uint8Array {
   const body = typeof payload === 'string' ? new TextEncoder().encode(payload) : bytesOf(payload);
 
   if (body === undefined) {
-    throw new SendOinkError('webhook_body_invalid', 'Pass the body of the request as it arrived, a text or bytes, and not what was parsed from it.');
+    throw new SendOinkError('webhook_body_invalid', 'Pass the body of the request as it arrived, as text or bytes, not what was parsed from it.');
   }
 
   return body;
@@ -77,7 +77,7 @@ function signedHeaders(headers: WebhookHeaders): [string, string, string] {
 
   // A dot is what separates the id, the time and the body in what is signed: with one in the id, they could be cut elsewhere.
   if (id === undefined || id.includes('.') || timestamp === undefined || signature === undefined) {
-    throw new SendOinkError('webhook_headers_missing', 'The request lacks webhook-id, webhook-timestamp or webhook-signature, or its id has a dot, so it is not a webhook of SendOink.');
+    throw new SendOinkError('webhook_headers_missing', 'The request has no webhook-id, webhook-timestamp or webhook-signature header, or its id has a dot in it, so it did not come from SendOink.');
   }
 
   return [id, timestamp, signature];
@@ -133,7 +133,7 @@ function eventIn(id: string, body: Uint8Array): WebhookEvent {
   }
 
   if (typeof event !== 'object' || event === null || typeof (event as WebhookEvent).type !== 'string' || typeof (event as WebhookEvent).data !== 'object' || (event as WebhookEvent).data === null) {
-    throw new SendOinkError('webhook_body_invalid', 'The signature is right, and the body is not an event: {"type", "created_at", "data"}.');
+    throw new SendOinkError('webhook_body_invalid', 'The signature is valid, but the body is not an event: {"type", "created_at", "data"}.');
   }
 
   return { ...(event as WebhookEvent), id };

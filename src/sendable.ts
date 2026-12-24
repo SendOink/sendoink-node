@@ -1,4 +1,5 @@
 import { refused } from './errors.js';
+import { kindOf } from './given.js';
 
 /** What an email does not have, and people coming from elsewhere may write in one. */
 export interface Misplaced {
@@ -20,7 +21,7 @@ export interface Misplaced {
  */
 export function sendable(email: unknown, right: string): object {
   if (typeof email !== 'object' || email === null || Array.isArray(email)) {
-    throw refused('Expected an email, which is an object: { from, to, subject, html }.');
+    throw refused(`Expected an email as an object, such as { from, to, subject, html }, but got ${kindOf(email)}.`);
   }
 
   const { react, headers } = email as Record<string, unknown>;
@@ -33,7 +34,7 @@ export function sendable(email: unknown, right: string): object {
   const misplaced = given(email, /^idempotency[-_]?key$/i) ?? given(headers, /^(?:sendoink-|resend-)?idempotency-key$/i);
 
   if (misplaced !== undefined) {
-    throw refused(`${misplaced} is in the email, where it stops no repeat. It is an option: ${right}.`);
+    throw refused(`${misplaced} is inside the email, where it has no effect. Pass it beside the email: ${right}.`);
   }
 
   return email;

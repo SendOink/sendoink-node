@@ -40,7 +40,7 @@ export class SendOink {
 
   constructor(apiKey?: string, options?: SendOinkOptions) {
     const { baseUrl, timeout, maxRetries, fetch, dangerouslyAllowBrowser } = known(options, ['baseUrl', 'timeout', 'maxRetries', 'fetch', 'dangerouslyAllowBrowser'], misconfigured, {
-      all: 'The options',
+      all: 'options',
       one: 'an option of SendOink',
       hint: 'The API key comes first, before them.',
     });
@@ -52,7 +52,7 @@ export class SendOink {
     }
 
     if (fetch !== undefined && typeof fetch !== 'function') {
-      throw misconfigured("fetch is a function that takes what the runtime's own fetch takes.");
+      throw misconfigured("fetch must be a function that takes the same arguments as the runtime's own.");
     }
 
     const transport = new Transport({
@@ -90,7 +90,7 @@ function keyInTheEnvironment(): string | undefined {
  */
 function keyOf(apiKey: unknown): string {
   if (apiKey !== undefined && typeof apiKey !== 'string') {
-    throw misconfigured("The API key is a text, and comes first: new SendOink('oink_live_...', { timeout: 10_000 }).");
+    throw misconfigured("The API key must be a string, and comes first: new SendOink('oink_live_...', { timeout: 10_000 }).");
   }
 
   const key = apiKey?.trim() ?? '';
@@ -111,21 +111,18 @@ function keyOf(apiKey: unknown): string {
  * The address without a slash at its end. HTTPS, or the key would travel in the open; HTTP for this computer alone.
  */
 function baseUrlOf(address: unknown): string {
-  let url: URL;
-
   try {
-    url = new URL(String(address));
+    const { protocol, hostname, username, password, search, hash, origin, pathname } = new URL(String(address));
+    const isSafe = protocol === 'https:' || (protocol === 'http:' && /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname));
+
+    if (isSafe && username === '' && password === '' && search === '' && hash === '') {
+      return origin + pathname.replace(/\/+$/, '');
+    }
   } catch {
-    throw misconfigured('baseUrl is not an address, such as https://api.sendoink.com.');
+    // Not an address at all, which the message says too.
   }
 
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname))) {
-    throw misconfigured('baseUrl starts with https://, so that nobody on the way reads your key. Only an address of this computer may use http://.');
-  }
-
-  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
-    throw misconfigured('baseUrl has no user, password, question mark or hash: only where the API is.');
-  }
-
-  return url.origin + url.pathname.replace(/\/+$/, '');
+  throw misconfigured(
+    'baseUrl must be an https:// address, such as https://api.sendoink.com, without a user, a question mark or a hash. Only an address of this computer may use http://: over a network, anybody on the way could read your key.',
+  );
 }

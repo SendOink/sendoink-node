@@ -64,7 +64,7 @@ test('the options in the place of the key are told so', () => {
   for (const wrong of [{ apiKey: KEY }, 42, [KEY]]) {
     assert.throws(
       () => new SendOink(wrong),
-      (error) => error.code === 'invalid_configuration' && /is a text, and comes first/.test(error.message) && !inspect(error).includes(KEY),
+      (error) => error.code === 'invalid_configuration' && /must be a string, and comes first/.test(error.message) && !inspect(error).includes(KEY),
     );
   }
 });
@@ -91,6 +91,10 @@ test('the API is api.sendoink.com unless told otherwise', async () => {
   assert.deepEqual(asked, ['https://api.sendoink.com/domains', 'https://proxy.acme.com/sendoink/domains']);
 });
 
+const baseUrlRefused = misconfigured(
+  'baseUrl must be an https:// address, such as https://api.sendoink.com, without a user, a question mark or a hash. Only an address of this computer may use http://: over a network, anybody on the way could read your key.',
+);
+
 test('the key never travels in the open: HTTP is for this computer alone', () => {
   for (const address of ['http://localhost:6677', 'http://api.localhost:6677', 'http://127.0.0.1:1', 'http://127.1.2.3', 'http://[::1]:80', 'https://api.example.com']) {
     assert.ok(new SendOink(KEY, { baseUrl: address }), address);
@@ -107,40 +111,37 @@ test('the key never travels in the open: HTTP is for this computer alone', () =>
     'file:///etc/passwd',
     'javascript:alert(1)',
   ]) {
-    assert.throws(() => new SendOink(KEY, { baseUrl: address }), misconfigured(/https:/), address);
+    assert.throws(() => new SendOink(KEY, { baseUrl: address }), baseUrlRefused, address);
   }
 });
 
 test('an address that is not one is refused, and what it holds is not repeated', () => {
-  for (const address of ['', 'api.sendoink.com', '/emails', null, 42, {}]) {
-    if (address !== null) {
-      assert.throws(() => new SendOink(KEY, { baseUrl: address }), misconfigured(/baseUrl is not an address/), String(address));
-    }
+  for (const address of ['', 'api.sendoink.com', '/emails', 42, {}, Object.create(null), Symbol('x')]) {
+    assert.throws(() => new SendOink(KEY, { baseUrl: address }), baseUrlRefused);
   }
 
   for (const address of ['https://user:hunter2@api.sendoink.com', 'https://:hunter2@api.sendoink.com', 'https://user@api.sendoink.com', 'https://api.sendoink.com?token=hunter2', 'https://api.sendoink.com/#hunter2']) {
-    assert.throws(
-      () => new SendOink(KEY, { baseUrl: address }),
-      (error) => error.code === 'invalid_configuration' && /no user, password/.test(error.message) && !inspect(error).includes('hunter2'),
-      address,
-    );
+    assert.throws(() => new SendOink(KEY, { baseUrl: address }), baseUrlRefused, address);
+    assert.throws(() => new SendOink(KEY, { baseUrl: address }), (error) => !inspect(error).includes('hunter2'), address);
   }
+
+  assert.ok(new SendOink(KEY, { baseUrl: null }));
 });
 
 test('timeouts, retries and a fetch that make no sense are refused, for the client and for a call', async (t) => {
   const api = await fakeApi(t, { body: { data: [] } });
 
   for (const timeout of [0, 0.5, -1, NaN, Infinity, 2 ** 31, '1000', null]) {
-    assert.throws(() => new SendOink(KEY, { timeout }), misconfigured(/timeout is/), String(timeout));
-    await assert.rejects(api.client().domains.list({ timeout }), refused(/timeout is/), String(timeout));
+    assert.throws(() => new SendOink(KEY, { timeout }), misconfigured('timeout must be a number of milliseconds from 1 to 2147483647.'), String(timeout));
+    await assert.rejects(api.client().domains.list({ timeout }), refused('timeout must be a number of milliseconds from 1 to 2147483647.'), String(timeout));
   }
 
   for (const maxRetries of [-1, 11, 1.5, NaN, Infinity, '2', null]) {
-    assert.throws(() => new SendOink(KEY, { maxRetries }), misconfigured(/maxRetries is/), String(maxRetries));
-    await assert.rejects(api.client().domains.list({ maxRetries }), refused(/maxRetries is/), String(maxRetries));
+    assert.throws(() => new SendOink(KEY, { maxRetries }), misconfigured('maxRetries must be a whole number from 0 to 10.'), String(maxRetries));
+    await assert.rejects(api.client().domains.list({ maxRetries }), refused('maxRetries must be a whole number from 0 to 10.'), String(maxRetries));
   }
 
-  assert.throws(() => new SendOink(KEY, { fetch: 'https://proxy' }), misconfigured(/fetch is/));
+  assert.throws(() => new SendOink(KEY, { fetch: 'https://proxy' }), misconfigured("fetch must be a function that takes the same arguments as the runtime's own."));
   assert.ok(new SendOink(KEY, { timeout: 1, maxRetries: 0 }));
   assert.ok(new SendOink(KEY, { timeout: 2 ** 31 - 1, maxRetries: 10 }));
   assert.equal(api.requests.length, 0);
@@ -148,12 +149,12 @@ test('timeouts, retries and a fetch that make no sense are refused, for the clie
 
 test('an option the client does not know is refused, and what it holds is not repeated', () => {
   for (const [options, message] of [
-    [{ baseURL: 'https://hunter2.example' }, /^baseURL is not an option.*baseUrl, timeout, maxRetries, fetch and dangerouslyAllowBrowser/],
-    [{ apiKey: KEY }, /^apiKey is not an option.*The API key comes first/],
+    [{ baseURL: 'https://hunter2.example' }, /^baseURL is not an option of SendOink\. The options are baseUrl, timeout, maxRetries, fetch and dangerouslyAllowBrowser\. /],
+    [{ apiKey: KEY }, /^apiKey is not an option.*\. The API key comes first, before them\.$/],
     [{ idempotencyKey: 'hunter2' }, /^idempotencyKey is not an option/],
-    ['hunter2', /^The options are an object/],
-    [[], /^The options are an object/],
-    [42, /^The options are an object/],
+    ['hunter2', /^Expected the options as an object, but got a string\.$/],
+    [[], /^Expected the options as an object, but got an array\.$/],
+    [42, /^Expected the options as an object, but got a number\.$/],
   ]) {
     assert.throws(
       () => new SendOink(KEY, options),

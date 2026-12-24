@@ -9,7 +9,7 @@ export function known(given: unknown, names: readonly string[], refuse: (message
 
   for (const name of Object.keys(object)) {
     if (object[name] !== undefined && !names.includes(name)) {
-      throw refuse(`${name} is not ${what.one}, which are ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. ${what.hint}`);
+      throw refuse(`${name} is not ${what.one}. The ${what.all} are ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. ${what.hint}`);
     }
   }
 
@@ -22,8 +22,17 @@ export function objectOrNothing(given: unknown, refuse: (message: string) => Sen
   }
 
   if (typeof given !== 'object' || Array.isArray(given)) {
-    throw refuse(`${what} are an object, and got ${Array.isArray(given) ? 'a list' : `a ${typeof given}`}.`);
+    throw refuse(`Expected the ${what} as an object, but got ${kindOf(given)}.`);
   }
 
   return given as Record<string, unknown>;
+}
+
+/** What a value is, as a message says it. */
+export function kindOf(value: unknown): string {
+  if (value === undefined || value === null) {
+    return String(value);
+  }
+
+  return Array.isArray(value) ? 'an array' : typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }

@@ -81,6 +81,7 @@ test('a page that leads nowhere is an error, never a loop without end', async (t
     );
 
     assert.equal(error.code, 'invalid_response');
+    assert.equal(error.message, 'The API said that there is another page, but gave no id to request it with.');
     assert.ok(api.requests.length <= 2);
   }
 
