@@ -103,7 +103,10 @@ export class InboxMessages {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Replies to an email, in its thread: only to a verified sender or a member of your team, and never to spam. */
+  /**
+   * Replies to an email, in its thread. An inbox can reply only to a verified sender whose email is not spam, or to somebody
+   * on your team.
+   */
   async reply(inboxId: string, messageId: string, reply: Reply, options?: SendOptions): Promise<AcceptedEmail> {
     return this.#transport.send(
       () => ({
