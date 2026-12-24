@@ -69,7 +69,10 @@ export interface WebhookEventData {
     message_id: string | null;
     is_spam: boolean;
     is_sender_verified: boolean;
-    /** Whether SendOink read what is in the email. If not, which is rare, it may have attachments though none is listed. */
+    /**
+     * Whether SendOink read what is in the email. If not, which is rare, its attachments and most of its addresses are empty
+     * here, even if the email has them.
+     */
     is_parsed: boolean;
     attachments: ReceivedAttachment[];
   };

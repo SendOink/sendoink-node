@@ -39,7 +39,10 @@ export interface WebhookChanges {
 export interface ReplayedDeliveries {
   /** How many deliveries SendOink will send again. */
   replayed: number;
-  /** Whether more failed deliveries are left. If so, call `replay()` again. */
+  /**
+   * Whether more failed deliveries are left. If so, call `replay()` again. If `replayed` is 0 too, wait until some of them
+   * have gone out.
+   */
   has_more: boolean;
 }
 

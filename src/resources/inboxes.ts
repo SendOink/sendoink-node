@@ -120,7 +120,10 @@ export class InboxMessages {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}/raw`, answer: 'bytes', repeatable: true }, options);
   }
 
-  /** Downloads one attachment, by its `index` in the email. */
+  /**
+   * Downloads one attachment, by its `index` in the email. The sender chose its filename: never write to a path made
+   * from it.
+   */
   async attachment(inboxId: string, messageId: string, index: number, options?: RequestOptions): Promise<Uint8Array> {
     return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}/attachments/${index}`, answer: 'bytes', repeatable: true }, options);
   }

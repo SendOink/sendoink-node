@@ -12,7 +12,7 @@ export interface Page<Item> extends List<Item> {
 }
 
 export interface PageQuery {
-  /** How many items to return, from 1 to 100. 50 when left out. */
+  /** How many items a page has, from 1 to 100. 50 when left out. `listAll()` still gives you every item. */
   limit?: number;
   /** The id of the last item of the previous page. Returns the items after it. */
   after?: string;
