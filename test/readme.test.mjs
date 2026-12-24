@@ -513,7 +513,7 @@ test('the table of methods has every method of every resource, and no other', ()
 
   // And those for a test key.
   const [, ofEmails, resource] = prose.match(/ A test key can use only (.*?) of `emails`, and `([\w.]+)`\. /);
-  const usable = [...quoted(ofEmails).map((method) => `emails.${method}`), ...Object.keys(CALLS).filter((name) => name.startsWith(`${resource}.`))];
+  const usable = [...quoted(ofEmails).map((method) => `emails.${method}`), ...Object.keys(CALLS).filter((name) => name.replace(/\.\w+$/, '') === resource)];
   assert.deepEqual(usable, WITH_A_TEST_KEY);
 });
 
