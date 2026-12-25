@@ -97,7 +97,7 @@ function keyOf(apiKey: unknown): string {
   const key = apiKey?.trim() ?? '';
 
   if (key === '') {
-    throw misconfigured('There is no API key. Pass it to new SendOink(), or set SENDOINK_API_KEY. Keys are made in the dashboard, under API keys.');
+    throw misconfigured('There is no API key. Pass it to new SendOink(), or set SENDOINK_API_KEY. Keys are made in the dashboard: a live one under API keys, a test one under Sandbox.');
   }
 
   // Said here: a header refused by fetch would come back in its error, key and all.

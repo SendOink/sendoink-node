@@ -45,7 +45,7 @@ test('the key comes from SENDOINK_API_KEY when none is given, and the one given 
 
 test('no key is said at once, and an empty one is not looked for elsewhere', (t) => {
   setKeyInEnvironment(t, undefined);
-  assert.throws(() => new SendOink(), misconfigured(/no API key.*SENDOINK_API_KEY/));
+  assert.throws(() => new SendOink(), misconfigured('There is no API key. Pass it to new SendOink(), or set SENDOINK_API_KEY. Keys are made in the dashboard: a live one under API keys, a test one under Sandbox.'));
 
   setKeyInEnvironment(t, KEY);
   assert.throws(() => new SendOink(''), misconfigured(/no API key/));
