@@ -366,14 +366,15 @@ const address = `${crypto.randomUUID()}@example.com`;
 await signUp(address); // your app, which sends the email
 
 // An app may send in the background: ask again, for ten seconds at most.
-const signal = AbortSignal.timeout(10_000);
+const deadline = Date.now() + 10_000;
 let email;
 
-while (!email) {
-  await setTimeout(500, null, { signal });
-  [email] = (await sendoink.sandbox.emails.list({ to: address }, { signal })).data;
+while (!email && Date.now() < deadline) {
+  await setTimeout(500);
+  [email] = (await sendoink.sandbox.emails.list({ to: address })).data;
 }
 
+assert.ok(email, 'No email came in ten seconds.');
 const { text } = await sendoink.sandbox.emails.get(email.id);
 assert.match(text ?? '', /Welcome/);
 ```

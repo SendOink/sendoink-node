@@ -293,54 +293,59 @@ testExample('inboxes.messages.reply(', 'the inbox example, run every day, answer
   assert.deepEqual(answered.filter((path) => path.startsWith('/inboxes/two/')), ['/inboxes/two/messages/other/reply'], 'what is old in one inbox ends the others');
 });
 
-/** What a test of an app runs with: an app that keeps the addresses it is given, and a clock that only the waits move. */
+/** What a test of an app runs with: an app that keeps the addresses it is given, and a clock that does not move by itself. */
 function testOfAnApp() {
   const addresses = [];
-  const limit = new AbortController();
-  const timeIsOver = () => limit.abort(new DOMException('The time is over.', 'TimeoutError'));
-  const clock = { now: 0, end: Infinity };
+  const clock = { now: 0 };
+  class Clock extends Date {
+    static now() {
+      return clock.now;
+    }
+  }
   const signUp = async (address) => addresses.push(address);
-  const timeout = (milliseconds) => {
-    clock.end = clock.now + milliseconds;
-    // Ten real seconds end it too, or an example that never waits would go on for ever.
-    return AbortSignal.any([limit.signal, AbortSignal.timeout(10_000)]);
-  };
-  const setTimeout = async (milliseconds, _, { signal }) => {
+  const setTimeout = async (milliseconds, ...others) => {
+    // With a signal, Node.js ends a wait in an error of its own. This clock would not, and the test would pass.
+    assert.deepEqual(others, []);
     clock.now += milliseconds;
-    if (clock.now >= clock.end) timeIsOver();
-    signal.throwIfAborted();
   };
 
-  return { addresses, clock, timeIsOver, given: { signUp, AbortSignal: { timeout }, modules: { ...MODULES, 'node:timers/promises': { setTimeout } } } };
+  return { addresses, clock, given: { signUp, Date: Clock, modules: { ...MODULES, 'node:timers/promises': { setTimeout } } } };
 }
 
 const NO_EMAIL = { body: { data: [], has_more: false } };
 const ONE_EMAIL = { body: { data: [{ id: ID }], has_more: false } };
 
 testExample('sandbox.emails.list(', 'the sandbox example reads the email that went to the address it gave the app, once it is there', async (t, run) => {
-  const api = await inPlaceOfTheApi(t, NO_EMAIL, NO_EMAIL, ONE_EMAIL, { body: { id: ID, text: 'Welcome, Leo.' } });
-  const { given, addresses, clock } = testOfAnApp();
-  await run(given);
-
-  const search = [`GET /sandbox/emails?to=${encodeURIComponent(addresses[0])}`];
-  assert.equal(addresses.length, 1);
-  assert.deepEqual(asked(api), [search, search, search, [`GET /sandbox/emails/${ID}`]]);
-  assert.ok(clock.now <= 3000, `${clock.now} milliseconds for three looks`);
-});
-
-testExample('sandbox.emails.list(', 'the sandbox example gives each test an address of its own, and fails after ten seconds without an email', async (t, run) => {
-  const api = await inPlaceOfTheApi(t, NO_EMAIL);
   const tests = [testOfAnApp(), testOfAnApp()];
+  const api = await inPlaceOfTheApi(t, ...tests.flatMap(() => [NO_EMAIL, NO_EMAIL, ONE_EMAIL, { body: { id: ID, text: 'Welcome, Leo.' } }]));
 
-  for (const { given, clock } of tests) {
+  for (const { given, addresses, clock } of tests) {
+    await run(given);
+
+    const search = [`GET /sandbox/emails?to=${encodeURIComponent(addresses[0])}`];
+    assert.equal(addresses.length, 1);
+    assert.deepEqual(asked(api), [search, search, search, [`GET /sandbox/emails/${ID}`]]);
+    assert.ok(clock.now <= 3000, `${clock.now} milliseconds for three looks`);
     api.requests.length = 0;
-
-    assert.equal((await rejection(run(given))).name, 'TimeoutError');
-    assert.equal(clock.now, 10_000);
-    assert.ok(api.requests.length >= 9, `it looked ${api.requests.length} times`);
   }
 
-  assert.equal(new Set(tests.flatMap(({ addresses }) => addresses)).size, 2);
+  assert.notDeepEqual(tests[0].addresses, tests[1].addresses, 'two tests with one address');
+});
+
+testExample('sandbox.emails.list(', 'the sandbox example asks again for ten seconds at most, and then says that no email came', async (t, run) => {
+  const { given, clock } = testOfAnApp();
+  // The API takes its time too, and refuses whoever goes on for a minute, or an example without an end would have none here.
+  const api = await inPlaceOfTheApi(t, (response) => {
+    clock.now += 50;
+    response.statusCode = clock.now < 60_000 ? 200 : 401;
+    response.end(JSON.stringify(NO_EMAIL.body));
+  });
+  const { name, message } = await rejection(run(given));
+
+  assert.deepEqual([name, message], ['AssertionError', 'No email came in ten seconds.']);
+  assert.match(example('sandbox.emails.list('), /: ask again, for ten seconds at most\.$/m);
+  assert.ok(clock.now >= 10_000 && clock.now < 11_000, `it gave up after ${clock.now} milliseconds`);
+  assert.ok(api.requests.length >= 9 && api.requests.length <= 20, `it looked ${api.requests.length} times`);
 });
 
 testExample('sandbox.emails.list(', 'the sandbox example fails when the email says something else, or nothing', async (t, run) => {
@@ -348,17 +353,11 @@ testExample('sandbox.emails.list(', 'the sandbox example fails when the email sa
   await inPlaceOfTheApi(t, ...texts.flatMap((text) => [ONE_EMAIL, { body: { id: ID, text } }]));
 
   for (const text of texts) {
-    assert.equal((await rejection(run(testOfAnApp().given))).name, 'AssertionError', String(text));
+    const { name, message } = await rejection(run(testOfAnApp().given));
+
+    assert.equal(name, 'AssertionError', String(text));
+    assert.match(message, /Welcome/);
   }
-});
-
-testExample('sandbox.emails.list(', 'the sandbox example waits no longer for an API that does not answer', async (t, run) => {
-  const { given, timeIsOver } = testOfAnApp();
-
-  // It is asked, and the ten seconds end. The library's own timeout would come later, with an error of the library's.
-  await inPlaceOfTheApi(t, () => timeIsOver());
-
-  assert.equal((await rejection(run({ ...given, sendoink: new SendOink(KEY, { timeout: 5000, maxRetries: 0 }) }))).name, 'TimeoutError');
 });
 
 testExample('oink_test_key', 'the example without the network asks nobody, and looks at what was sent', async (t, run) => {
