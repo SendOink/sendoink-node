@@ -56,10 +56,10 @@ async function* pageAfterPage<Item extends { id: string }, Query extends Omit<Pa
       return;
     }
 
-    const last = page.data.at(-1)?.id;
+    const last: unknown = page.data.at(-1)?.id;
 
     // Without a new place to go on from, it would ask for the same page for ever.
-    if (last === undefined || last === after) {
+    if (typeof last !== 'string' || last === after) {
       throw new SendOinkError('invalid_response', 'The API said that there is another page, but gave no id to request it with.');
     }
 

@@ -87,12 +87,14 @@ test('an empty list ends at once', async (t) => {
 });
 
 test('a page that leads nowhere is an error, never a loop without end', async (t) => {
-  for (const [first, second] of [
-    [page(0, 0, true), undefined],
-    [page(0, 2, true), page(0, 2, true)],
-    [{ body: { data: [{ name: 'no id' }], has_more: true } }, undefined],
+  for (const [answers, requests] of [
+    [[page(0, 0, true)], 1],
+    [[page(0, 2, true), page(0, 2, true)], 2],
+    [[page(0, 2, true), page(0, 0, true)], 2],
+    // No id, or one that is none.
+    ...[{ name: 'no id' }, { id: null }, { id: 7 }, { id: {} }].map((item) => [[{ body: { data: [item], has_more: true } }], 1]),
   ]) {
-    const api = await fakeApi(t, first, second ?? first);
+    const api = await fakeApi(t, ...answers);
     const error = await rejection(
       (async () => {
         for await (const item of api.client().templates.listAll()) assert.ok(item);
@@ -101,7 +103,7 @@ test('a page that leads nowhere is an error, never a loop without end', async (t
 
     assert.equal(error.code, 'invalid_response');
     assert.equal(error.message, 'The API said that there is another page, but gave no id to request it with.');
-    assert.ok(api.requests.length <= 2);
+    assert.equal(api.requests.length, requests, JSON.stringify(answers));
   }
 
   // From the middle of a list, going on from nothing would begin it again.
