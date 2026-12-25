@@ -74,7 +74,10 @@ export class SandboxEmails {
     return this.#transport.request({ method: 'GET', path: path`/sandbox/emails/${id}/raw`, answer: 'bytes', repeatable: true }, options);
   }
 
-  /** Downloads one attachment, by its `index` in the email. */
+  /**
+   * Downloads one attachment, by its `index` in the email. That may not be its place in the list you sent: the images that
+   * the HTML shows come first.
+   */
   async attachment(id: string, index: number, options?: RequestOptions): Promise<Uint8Array> {
     return this.#transport.request({ method: 'GET', path: path`/sandbox/emails/${id}/attachments/${digits(index)}`, answer: 'bytes', repeatable: true }, options);
   }

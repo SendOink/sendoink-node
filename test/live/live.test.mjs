@@ -291,12 +291,13 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     const { emails } = tester.sandbox;
     const to = `leo+${unique}@example.com`;
     const file = Uint8Array.from({ length: 256 }, (_, index) => index);
-    const content = { text: 'Your code is 1234.', html: '<p>Your code is <b>1234</b>.</p>' };
+    const content = { text: 'Your code is 1234.', html: '<p>Your code is <b>1234</b>.</p><img src="cid:logo">' };
+    const attachments = [{ filename: 'bytes.bin', content: file }, { filename: 'logo.png', content: 'iVBORw0KGgo=', content_id: 'logo' }];
     const since = new Date();
 
     // No domain of the team's is asked for, and an answer that was lost makes no second email here either.
     const { client, lost } = deaf(testKey);
-    const { id } = await client.emails.send({ from: 'Acme <hello@nobody.example>', to, subject: `R&D + Olá ${unique}`, ...content, attachments: [{ filename: 'bytes.bin', content: file }] });
+    const { id } = await client.emails.send({ from: 'Acme <hello@nobody.example>', to, subject: `R&D + Olá ${unique}`, ...content, attachments });
     assert.deepEqual(lost, [{ id }]);
 
     const sent = await tester.emails.get(id);
@@ -321,8 +322,9 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
 
     const email = await emails.get(id);
     assert.deepEqual([email.test, email.text, email.html, email.is_truncated], [true, content.text, content.html, false]);
-    assert.deepEqual(email.attachments.map(({ filename, size_bytes }) => [filename, size_bytes]), [['bytes.bin', 256]]);
-    assert.deepEqual(await emails.attachment(id, email.attachments[0].index), file);
+    // The image that the HTML shows comes first, though it was sent after the file.
+    assert.deepEqual(email.attachments.map(({ index, filename, size_bytes }) => [index, filename, size_bytes]), [[0, 'logo.png', 8], [1, 'bytes.bin', 256]]);
+    assert.deepEqual(await emails.attachment(id, 1), file);
     assert.match(new TextDecoder().decode(await emails.raw(id)), /^(?:[\w-]+:.*\r\n)/);
     assert.equal(await code(emails.attachment(id, 99)), 'not_found');
 
