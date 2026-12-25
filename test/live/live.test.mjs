@@ -252,7 +252,9 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     const names = [];
     for await (const item of sendoink.templates.listAll({ limit: 1 })) names.push(item.id);
     assert.deepEqual(names.slice(0, 2), [copy.id, template.id]);
-    assert.deepEqual((await sendoink.templates.list({ limit: 1, before: template.id })).data.map(({ id }) => id), [copy.id]);
+    // Asked with `before`, has_more is about what comes before the page: nothing here, though the template comes after it.
+    const newer = await sendoink.templates.list({ limit: 1, before: template.id });
+    assert.deepEqual([newer.data.map(({ id }) => id), newer.has_more], [[copy.id], false]);
 
     assert.deepEqual(await sendoink.templates.delete(copy.id), { id: copy.id, deleted: true });
     assert.deepEqual(await sendoink.templates.delete(alias), { id: template.id, deleted: true });

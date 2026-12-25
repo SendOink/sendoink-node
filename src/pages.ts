@@ -7,7 +7,7 @@ export interface List<Item> {
 
 /** One page of a list, newest first. */
 export interface Page<Item> extends List<Item> {
-  /** Whether there are more items after this page. */
+  /** Whether there are more items after this page, or before it when you asked with `before`. */
   has_more: boolean;
 }
 
