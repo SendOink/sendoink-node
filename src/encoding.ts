@@ -2,8 +2,12 @@ import { refused, SendOinkError } from './errors.js';
 import { isPlain, kindOf, known, tagOf, typeOf } from './given.js';
 
 /**
- * A path with each value in it encoded, so that an id can only be an id. `..` is refused: encoded it is still `..`, and
- * the address would lead to something else (deleting the message ".." of an inbox would delete the inbox).
+ * A path with each value in it encoded, so that an id is one part of the address, whatever is in it. `..` is refused: encoded
+ * it is still `..`, and the address would lead to something else (deleting the message ".." of an inbox would delete the
+ * inbox).
+ *
+ * A slash goes encoded too, as an address on the suppression list may have one. But the API decodes it before it looks for the
+ * route, so an id with more after a slash still asks for something else of the same team: "<id>/raw" for the raw email.
  */
 export function path(parts: TemplateStringsArray, ...values: unknown[]): string {
   return parts.reduce((address, part, index) => address + segment(values[index - 1]) + part);

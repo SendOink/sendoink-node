@@ -141,7 +141,7 @@ test('what an argument may leave out, the request leaves out', async (t) => {
   );
 });
 
-test('an id is only ever an id, whatever is in it', async (t) => {
+test('an id is only ever one part of the address, whatever is in it', async (t) => {
   const hostile = {
     '../domains': '..%2Fdomains',
     'a/b': 'a%2Fb',
