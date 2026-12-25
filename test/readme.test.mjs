@@ -303,7 +303,7 @@ function testOfAnApp() {
     }
   }
   const signUp = async (address) => addresses.push(address);
-  // Moves the clock when it is awaited, and not when it is called: an example that forgets to wait would pass.
+  // The clock moves when a wait is awaited, and not when it is called, or an example that forgets the await would pass.
   const setTimeout = (milliseconds, ...others) => ({
     then(done) {
       // With a signal, Node.js may end a wait in an error of its own, which this clock knows nothing of.
@@ -338,7 +338,7 @@ testExample('sandbox.emails.list(', 'the sandbox example reads the email that we
 
 testExample('sandbox.emails.list(', 'the sandbox example asks again for ten seconds at most, and then says that no email came', async (t, run) => {
   const { given, clock } = testOfAnApp();
-  // The API takes its time too, and refuses whoever goes on for a minute, or an example without an end would have none here.
+  // The API takes its time too. After a minute it refuses every request, so that even an example that never gives up ends.
   const api = await inPlaceOfTheApi(t, (response) => {
     clock.now += 50;
     response.statusCode = clock.now < 60_000 ? 200 : 401;
