@@ -1,4 +1,4 @@
-import { path, query } from '../encoding.js';
+import { digits, path, query } from '../encoding.js';
 import { everyItem, type List, type Page, type PageQuery } from '../pages.js';
 import { sendable, type Misplaced } from '../sendable.js';
 import type { RequestOptions, SendOptions, Transport } from '../transport.js';
@@ -128,7 +128,7 @@ export class InboxMessages {
    * from it.
    */
   async attachment(inboxId: string, messageId: string, index: number, options?: RequestOptions): Promise<Uint8Array> {
-    return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}/attachments/${index}`, answer: 'bytes', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: path`/inboxes/${inboxId}/messages/${messageId}/attachments/${digits(index)}`, answer: 'bytes', repeatable: true }, options);
   }
 
   /** Deletes an email for good. */

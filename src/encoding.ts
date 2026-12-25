@@ -15,10 +15,25 @@ function segment(value: unknown): string {
   }
 
   if (typeof value !== 'string' || value === '' || value === '.' || value === '..') {
-    throw refused(`Expected an id, but got ${typeof value === 'string' || typeof value === 'number' ? `"${value}"` : kindOf(value)}.`);
+    throw refused(`Expected an id, but got ${shown(value)}.`);
   }
 
   return encodeURIComponent(whole(value, 'The id'));
+}
+
+/**
+ * The digits of an attachment's index, which is no id. They may be a text, as one from the address of a page is.
+ */
+export function digits(index: unknown): string {
+  if ((typeof index === 'string' || typeof index === 'number') && /^\d+$/.test(String(index))) {
+    return String(index);
+  }
+
+  throw refused(`Expected an index, 0 or more, but got ${shown(index)}.`);
+}
+
+function shown(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' ? `"${value}"` : kindOf(value);
 }
 
 /**

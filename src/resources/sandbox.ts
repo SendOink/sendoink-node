@@ -1,4 +1,4 @@
-import { path, query } from '../encoding.js';
+import { digits, path, query } from '../encoding.js';
 import { everyItem, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 import type { Email } from './emails.js';
@@ -63,7 +63,7 @@ export class SandboxEmails {
 
   /** Downloads one attachment, by its `index` in the email. */
   async attachment(id: string, index: number, options?: RequestOptions): Promise<Uint8Array> {
-    return this.#transport.request({ method: 'GET', path: path`/sandbox/emails/${id}/attachments/${index}`, answer: 'bytes', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: path`/sandbox/emails/${id}/attachments/${digits(index)}`, answer: 'bytes', repeatable: true }, options);
   }
 
   /** Deletes a test email for good. */

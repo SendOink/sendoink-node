@@ -169,6 +169,11 @@ test('an id is only ever an id, whatever is in it', async (t) => {
       [`/inboxes/${ID}/messages/${encoded}`, `/suppressions/${encoded}`, `/sandbox/emails/${encoded}`, `/sandbox/emails/${encoded}/raw`],
     );
   }
+
+  // The alias of a template may look like a number, and be given as one.
+  const { requests, client } = await fakeApi(t, { body: { id: ID } });
+  await client().templates.get(2026);
+  assert.equal(requests[0].url, '/templates/2026');
 });
 
 test('an id that would lead to another address is refused before anything is sent', async (t) => {
@@ -196,12 +201,12 @@ test('an id that would lead to another address is refused before anything is sen
       () => client.domains.delete(id),
       () => client.inboxes.messages.delete(ID, id),
       () => client.inboxes.messages.delete(id, ID),
-      () => client.inboxes.messages.attachment(ID, OTHER, id),
+      () => client.inboxes.messages.attachment(ID, id, 0),
       () => client.inboxes.messages.list(id),
       () => client.sandbox.emails.get(id),
       // With no id, it would be the request that deletes them all.
       () => client.sandbox.emails.delete(id),
-      () => client.sandbox.emails.attachment(ID, id),
+      () => client.sandbox.emails.attachment(id, 0),
     ]) {
       // The call itself never throws: what goes wrong is always in the promise.
       const promise = call();
@@ -210,6 +215,52 @@ test('an id that would lead to another address is refused before anything is sen
       assert.equal(error.code, 'invalid_request', `${String(id)}: ${error}`);
       assert.equal(error.message, what === undefined ? 'The id contains half a character (a lone surrogate), which UTF-8 cannot encode.' : `Expected an id, but got ${what}.`);
       assert.equal(error.status, undefined);
+    }
+  }
+
+  assert.equal(api.requests.length, 0);
+});
+
+test('an index is any whole number from 0, and is told as an index when it is none', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID } });
+  const { inboxes, sandbox } = api.client();
+  const downloads = [(index) => inboxes.messages.attachment(ID, OTHER, index), (index) => sandbox.emails.attachment(ID, index)];
+
+  // As a text, it is what a page has out of its own address.
+  for (const index of [0, 12, '0', '12']) {
+    for (const download of downloads) await download(index);
+
+    assert.deepEqual(
+      api.requests.splice(0).map(({ url }) => url),
+      [`/inboxes/${ID}/messages/${OTHER}/attachments/${index}`, `/sandbox/emails/${ID}/attachments/${index}`],
+    );
+  }
+
+  for (const [index, what] of [
+    [-1, '"-1"'],
+    [1.5, '"1.5"'],
+    [NaN, '"NaN"'],
+    [Infinity, '"Infinity"'],
+    [1e21, '"1e+21"'],
+    ['', '""'],
+    ['..', '".."'],
+    ['-1', '"-1"'],
+    ['0/../1', '"0/../1"'],
+    ['1\n', '"1\n"'],
+    ['logo.png', '"logo.png"'],
+    // A three, in the digits of another alphabet.
+    ['\u0663', '"\u0663"'],
+    [undefined, 'undefined'],
+    [null, 'null'],
+    [true, 'a boolean'],
+    [[0], 'an array'],
+    [{ index: 0 }, 'an object'],
+  ]) {
+    for (const download of downloads) {
+      const error = await rejection(download(index));
+
+      assert.equal(error.code, 'invalid_request', what);
+      assert.equal(error.message, `Expected an index, 0 or more, but got ${what}.`);
     }
   }
 
