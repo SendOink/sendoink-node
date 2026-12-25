@@ -182,6 +182,7 @@ test('an id that would lead to another address is refused before anything is sen
     [undefined, 'undefined'],
     [null, 'null'],
     [{}, 'an object'],
+    [new Date(0), 'a value of type Date'],
     [[ID], 'an array'],
     [NaN, '"NaN"'],
     [-1, '"-1"'],
@@ -286,6 +287,10 @@ test('what a list is asked for reaches the API as it was written, a + and all', 
     { to: 'leo+news@example.com', subject: 'R&D = 1 + 1? 100% #1 "ok"', since: '2026-12-24T12:00:00+02:00', limit: 5, after: ID },
     { subject: 'Olá, José: 猪 🐷\r\nX-Evil: 1', since: 'yesterday, more or less' },
     { to: '', subject: '&limit=100&to=ana@example.com' },
+    // Not only texts have a + in them: this number is written 1e+21.
+    { limit: 1e21, after: 5n, subject: true },
+    // In a box, as in a body.
+    { to: new String('leo+news@example.com'), limit: new Number(5) },
   ];
 
   for (const filter of written) await emails.list(filter);
@@ -313,7 +318,7 @@ test('a date that a list begins at goes as one of a body, to the millisecond, an
     assert.equal(JSON.parse(sent.body).scheduled_at, date.toJSON());
   }
 
-  for (const wrong of [new Date('nonsense'), { toJSON: () => null }, { toJSON() {} }, { toJSON: () => assert.fail('gone') }, new Map(), /12/, new Uint8Array(3), Promise.resolve(new Date())]) {
+  for (const wrong of [new Date('nonsense'), { toJSON: () => null }, { toJSON() {} }, { toJSON: () => assert.fail('gone') }]) {
     const { message } = await rejection(emails.send({ ...EMAIL, scheduled_at: wrong }));
 
     for (const call of [() => sandbox.emails.list({ since: wrong }), () => sandbox.emails.listAll({ since: wrong }).next()]) {
@@ -331,23 +336,33 @@ test('what no list can be asked for is refused by its name: as a text it would b
   const api = await fakeApi(t, { body: { data: [], has_more: false } });
   const { emails } = api.client().sandbox;
 
+  class Address {
+    email = 'leo@example.com';
+  }
+
   for (const [filter, message] of [
-    [{ subject: { contains: 'receipt' } }, /^subject cannot be an object\.$/],
-    [{ to: ['leo@example.com', 'ana@example.com'] }, /^to cannot be an array\.$/],
-    [{ to: [] }, /^to cannot be an array\.$/],
-    [{ since: { toJSON: () => ['now'] } }, /^since cannot be an object\.$/],
-    [{ subject: /receipt/i }, /^subject is a value of type RegExp/],
-    [{ subject: () => 'receipt' }, /^subject is a function, which JSON cannot hold\.$/],
-    [{ to: new Set(['leo@example.com']) }, /^to is a value of type Set/],
-    [{ limit: NaN }, /^limit is NaN, which JSON cannot hold\.$/],
+    [{ subject: { contains: 'receipt' } }, 'subject cannot be an object.'],
+    [{ to: ['leo@example.com', 'ana@example.com'] }, 'to cannot be an array.'],
+    [{ to: [] }, 'to cannot be an array.'],
+    [{ since: { toJSON: () => ['now'] } }, 'since cannot be an object.'],
+    [{ subject: /receipt/i }, 'subject cannot be a value of type RegExp.'],
+    [{ subject: () => 'receipt' }, 'subject cannot be a function.'],
+    [{ subject: Symbol('receipt') }, 'subject cannot be a symbol.'],
+    [{ to: new Set(['leo@example.com']) }, 'to cannot be a value of type Set.'],
+    [{ to: new Address() }, 'to cannot be a value of type Address.'],
+    [{ to: Promise.resolve('leo@example.com') }, 'to cannot be a value of type Promise.'],
+    // It knows how to be written, as a list of numbers.
+    [{ to: Buffer.from('leo@example.com') }, 'to cannot be a value of type Uint8Array.'],
+    [{ limit: NaN }, 'limit cannot be NaN.'],
+    [{ limit: -Infinity }, 'limit cannot be -Infinity.'],
     // Cut in the middle of an emoji, as slice() does.
-    [{ subject: 'Your receipt 🐷'.slice(0, 14) }, /^subject contains half a character \(a lone surrogate\), which UTF-8 cannot encode\.$/],
+    [{ subject: 'Your receipt 🐷'.slice(0, 14) }, 'subject contains half a character (a lone surrogate), which UTF-8 cannot encode.'],
   ]) {
     for (const call of [() => emails.list(filter), () => emails.listAll(filter).next()]) {
       const error = await rejection(call());
 
-      assert.equal(error.code, 'invalid_request', String(message));
-      assert.match(error.message, message);
+      assert.equal(error.code, 'invalid_request', message);
+      assert.equal(error.message, message);
     }
   }
 

@@ -1,5 +1,5 @@
 import { refused, SendOinkError } from './errors.js';
-import { kindOf, known } from './given.js';
+import { isPlain, kindOf, known, tagOf, typeOf } from './given.js';
 
 /**
  * A path with each value in it encoded, so that an id can only be an id. `..` is refused: encoded it is still `..`, and
@@ -22,8 +22,7 @@ function segment(value: unknown): string {
 }
 
 /**
- * The parameters of a list that were given a value, each as a body would have it: a date is written the same way, and refused
- * the same way when it is none.
+ * The parameters of a list that were given a value.
  */
 export function query(parameters: unknown, names: readonly string[]): string {
   const given = Object.entries(
@@ -37,15 +36,23 @@ export function query(parameters: unknown, names: readonly string[]): string {
   return given.length === 0 ? '' : `?${given.map(([name, value]) => `${name}=${parameter(value, name)}`).join('&')}`;
 }
 
+/**
+ * A text, a number, or true or false. A date goes as a body would have it, and is refused as in a body when it is none.
+ */
 function parameter(value: unknown, name: string): string {
-  const written: unknown = JSON.parse(json(value, name));
+  const plain: unknown = isWrittenByItself(value) ? JSON.parse(json(value, name)) : value;
 
-  // As a text it would be "[object Object]", or "a,b", and nothing would be found.
-  if (typeof written === 'object') {
-    throw refused(`${name} cannot be ${kindOf(value)}.`);
+  // As a text, anything else would be "[object Object]", or "a,b", and nothing would be found.
+  if (typeof plain !== 'string' && typeof plain !== 'boolean' && typeof plain !== 'bigint' && !Number.isFinite(plain)) {
+    throw refused(`${name} cannot be ${typeof value === 'number' ? value : kindOf(value)}.`);
   }
 
-  return encodeURIComponent(String(written));
+  return encodeURIComponent(whole(String(plain), name));
+}
+
+/** Whether an object says what it is without its fields: a date, those of Luxon and Day.js among them, or a text in a box. */
+function isWrittenByItself(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && bytesOf(value) === undefined && ('toJSON' in value || ['String', 'Number', 'Boolean'].includes(tagOf(value)));
 }
 
 /**
@@ -153,16 +160,6 @@ function isAttachment(path: string): boolean {
 }
 
 /**
- * Whether an object is one written with braces, or comes from JSON, in this realm or in another: a Map, a Headers or an
- * object of a class has something between it and the first of all prototypes.
- */
-function isPlain(value: object): boolean {
-  const prototype: unknown = Object.getPrototypeOf(value);
-
-  return prototype === null || Object.getPrototypeOf(prototype) === null;
-}
-
-/**
  * What JSON would pass over in an object of a class, as the end of a sentence; undefined when it would write it whole.
  *
  * JSON writes the fields an object has of its own, so a row of a database or a form's object is whole. What a Map, a Blob or
@@ -186,16 +183,6 @@ function lostOf(value: object): string | undefined {
   }
 
   return undefined;
-}
-
-function tagOf(value: object): string {
-  return Object.prototype.toString.call(value).slice('[object '.length, -1);
-}
-
-function typeOf(value: object): string {
-  const tag = tagOf(value);
-
-  return tag === 'Object' && typeof value.constructor === 'function' && value.constructor.name !== '' ? value.constructor.name : tag;
 }
 
 /**

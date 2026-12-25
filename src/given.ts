@@ -34,5 +34,29 @@ export function kindOf(value: unknown): string {
     return String(value);
   }
 
-  return Array.isArray(value) ? 'an array' : typeof value === 'object' ? 'an object' : `a ${typeof value}`;
+  if (typeof value !== 'object') {
+    return `a ${typeof value}`;
+  }
+
+  return Array.isArray(value) ? 'an array' : isPlain(value) ? 'an object' : `a value of type ${typeOf(value)}`;
+}
+
+/**
+ * Whether an object is one written with braces, or comes from JSON, in this realm or in another: a Map, a Headers or an
+ * object of a class has something between it and the first of all prototypes.
+ */
+export function isPlain(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+export function tagOf(value: object): string {
+  return Object.prototype.toString.call(value).slice('[object '.length, -1);
+}
+
+export function typeOf(value: object): string {
+  const tag = tagOf(value);
+
+  return tag === 'Object' && typeof value.constructor === 'function' && value.constructor.name !== '' ? value.constructor.name : tag;
 }
