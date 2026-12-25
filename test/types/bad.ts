@@ -92,6 +92,12 @@ sendoink.sandbox.emails.listAll({ before: 'x' });
 sendoink.sandbox.emails.list({ to: ['leo@example.com'] });
 // @ts-expect-error
 sendoink.sandbox.emails.list({ from: 'hello@acme.com' });
+// @ts-expect-error
+sendoink.sandbox.emails.list({ since: Date.now() });
+// @ts-expect-error
+sendoink.sandbox.emails.attachment('email', '0');
+// @ts-expect-error
+sendoink.inboxes.messages.attachment('inbox', 'message', '0');
 
 // What the API never returns, put in its place in a test.
 // @ts-expect-error
