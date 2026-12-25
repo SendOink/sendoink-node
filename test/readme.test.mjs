@@ -329,7 +329,7 @@ testExample('sandbox.emails.list(', 'the sandbox example reads the email that we
     const search = [`GET /sandbox/emails?to=${encodeURIComponent(addresses[0])}`];
     assert.equal(addresses.length, 1);
     assert.deepEqual(asked(api), [search, search, search, [`GET /sandbox/emails/${ID}`]]);
-    assert.ok(clock.now <= 3000, `${clock.now} milliseconds for three looks`);
+    assert.equal(clock.now, 2000, 'a second between two looks, and none before the first or after the last');
     api.requests.length = 0;
   }
 
@@ -349,7 +349,7 @@ testExample('sandbox.emails.list(', 'the sandbox example asks again for ten seco
   assert.deepEqual([name, message], ['AssertionError', 'No email came in ten seconds.']);
   assert.match(example('sandbox.emails.list('), /: ask again, for ten seconds at most\.$/m);
   assert.ok(clock.now >= 10_000 && clock.now < 11_000, `it gave up after ${clock.now} milliseconds`);
-  assert.ok(api.requests.length >= 9 && api.requests.length <= 20, `it looked ${api.requests.length} times`);
+  assert.equal(api.requests.length, 10);
 });
 
 testExample('sandbox.emails.list(', 'the sandbox example fails when the email says something else, or nothing', async (t, run) => {

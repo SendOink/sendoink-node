@@ -370,8 +370,8 @@ const deadline = Date.now() + 10_000;
 let email;
 
 while (!email && Date.now() < deadline) {
-  await setTimeout(500);
   [email] = (await sendoink.sandbox.emails.list({ to: address })).data;
+  if (!email) await setTimeout(1000);
 }
 
 assert.ok(email, 'No email came in ten seconds.');
