@@ -341,7 +341,7 @@ test('what a list is asked for reaches the API as it was written, a + and all', 
     // Not only texts have a + in them: this number is written 1e+21.
     { limit: 1e21, after: 5n, subject: true },
     // In a box, as in a body.
-    { to: new String('leo+news@example.com'), limit: new Number(5) },
+    { to: new String('leo+news@example.com'), subject: new Boolean(false), limit: new Number(5) },
   ];
 
   for (const filter of written) await emails.list(filter);
@@ -793,6 +793,7 @@ test('a parameter that a list does not have is refused, or the list would be ano
     [() => suppressions.listAll({ orgin: 'bounce' }).next(), /^orgin is not a parameter/],
     [() => suppressions.listAll({ before: ID }).next(), /^before is not a parameter of listAll\(\), .*Pass after to start further on\.$/],
     [() => suppressions.listAll('bounce').next(), /^Expected the parameters as an object, but got a string\.$/],
+    [() => suppressions.listAll([ID]).next(), /^Expected the parameters as an object, but got an array\.$/],
     [() => inboxes.messages.listAll(ID, {}, { retries: 1 }).next(), /^retries is not an option/],
     [() => sandbox.emails.list({ form: 'hello@acme.com' }), /^form is not a parameter of this list.*to, subject, since, limit and after/],
     [() => sandbox.emails.list({ before: ID }), /^before is not a parameter of this list/],
