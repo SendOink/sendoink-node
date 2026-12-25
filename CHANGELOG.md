@@ -12,6 +12,8 @@ may have breaking changes.
 - Clearer error messages. The codes are the same.
 - A list's parameter that is an object, an array or `NaN`, a text with half of an emoji in it, and an attachment's index
   that is not a whole number, are now an `invalid_request` that names what is wrong.
+- An id with a slash in it is now an `invalid_request`. The API reads on after the slash: `get('<id>/attachments/0')`
+  could return a file, which a stranger may have written, as if it were the email.
 - `listAll()` requests every page with what you passed to it, even if you change the object afterwards.
 - TypeScript: a received email or an `email.received` event that your own tests make up needs the new fields to compile,
   and `ApiErrorCode` has one more code, `invalid_setup_code`.

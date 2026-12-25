@@ -161,7 +161,6 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
 
     assert.equal(await code(sender.emails.get(NOBODY)), 'insufficient_permissions');
     assert.equal(await code(sendoink.emails.get(NOBODY)), 'not_found');
-    assert.equal(await code(sendoink.emails.get('../domains')), 'not_found');
     assert.equal(await code(new SendOink(`${key.slice(0, -1)}${key.endsWith('0') ? '1' : '0'}`, { baseUrl }).domains.list()), 'invalid_api_key');
     assert.equal(await code(sendoink.webhooks.create({ endpoint: 'http://127.0.0.1', events: ['email.sent'] })), 'validation_error');
     assert.equal(await code(sendoink.apiKeys.list({ limit: 101 })), 'validation_error');
@@ -216,7 +215,7 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
   });
 
   test('suppressions, by id and by address', async () => {
-    const address = `leo+${unique}@example.com`;
+    const address = `sales/eu+${unique}@example.com`;
     const added = await sendoink.suppressions.create({ email: address });
     assert.deepEqual([added.email, added.origin], [address, 'manual']);
     assert.deepEqual(await sendoink.suppressions.create({ email: address.toUpperCase() }), added);

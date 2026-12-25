@@ -141,11 +141,10 @@ test('what an argument may leave out, the request leaves out', async (t) => {
   );
 });
 
-test('an id is only ever one part of the address, whatever is in it', async (t) => {
+test('an id is only ever an id, whatever is in it', async (t) => {
   const hostile = {
-    '../domains': '..%2Fdomains',
-    'a/b': 'a%2Fb',
     'a\\b': 'a%5Cb',
+    'a%2Fb': 'a%252Fb',
     'x?limit=1': 'x%3Flimit%3D1',
     'x#y': 'x%23y',
     '%2e%2e': '%252e%252e',
@@ -153,7 +152,6 @@ test('an id is only ever one part of the address, whatever is in it', async (t) 
     'x\r\nHost: evil.example': 'x%0D%0AHost%3A%20evil.example',
     '\u0000': '%00',
     'pig@🐷.example': 'pig%40%F0%9F%90%B7.example',
-    '//evil.example': '%2F%2Fevil.example',
   };
 
   for (const [id, encoded] of Object.entries(hostile)) {
@@ -174,6 +172,37 @@ test('an id is only ever one part of the address, whatever is in it', async (t) 
   const { requests, client } = await fakeApi(t, { body: { id: ID } });
   await client().templates.get(2026);
   assert.equal(requests[0].url, '/templates/2026');
+});
+
+test('an id with a slash is refused by every method, or the API would read on after it', async (t) => {
+  const api = await fakeApi(t, { body: { id: ID, data: [], has_more: false } });
+  const refused = [];
+
+  for (const [name, [args]] of Object.entries(CALLS)) {
+    for (const [index, id] of args.entries()) {
+      if (typeof id !== 'string') continue;
+
+      for (const wrong of [`${id}/attachments/0`, `../${id}`, `${id}/`, '/', '//evil.example']) {
+        const call = method(api.client(), name)(...args.with(index, wrong));
+
+        // By an address, which may have one.
+        if (name.startsWith('suppressions.')) {
+          await call;
+          assert.ok(api.requests.pop().url.endsWith(`/suppressions/${encodeURIComponent(wrong)}`));
+          continue;
+        }
+
+        const error = await rejection(call);
+
+        assert.deepEqual([error.code, error.message], ['invalid_request', `Expected an id, but got "${wrong}".`], name);
+        refused.push(name);
+      }
+    }
+  }
+
+  assert.equal(api.requests.length, 0);
+  // Each that has a place for an id in its address, but for the two of an address.
+  assert.deepEqual([...new Set(refused)], Object.keys(CALLS).filter((name) => /\/(?:[0-9a-f-]{36}|receipt)/.test(CALLS[name][1].split('?')[0]) && !name.startsWith('suppressions.')));
 });
 
 test('an id that would lead to another address is refused before anything is sent', async (t) => {

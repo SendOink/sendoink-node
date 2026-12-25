@@ -1,4 +1,4 @@
-import { path, query } from '../encoding.js';
+import { query, segment } from '../encoding.js';
 import { everyItem, PAGE, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 
@@ -42,7 +42,7 @@ export class Suppressions {
 
   /** Returns an entry of the list, by its address or its id. The API returns `not_found` if the address is not there. */
   async get(emailOrId: string, options?: RequestOptions): Promise<Suppression> {
-    return this.#transport.request({ method: 'GET', path: path`/suppressions/${emailOrId}`, answer: 'id', repeatable: true }, options);
+    return this.#transport.request({ method: 'GET', path: `/suppressions/${segment(emailOrId)}`, answer: 'id', repeatable: true }, options);
   }
 
   /**
@@ -50,6 +50,6 @@ export class Suppressions {
    * `suppression_locked`.
    */
   async delete(emailOrId: string, options?: RequestOptions): Promise<{ id: string; deleted: true }> {
-    return this.#transport.request({ method: 'DELETE', path: path`/suppressions/${emailOrId}`, answer: 'id', repeatable: true }, options);
+    return this.#transport.request({ method: 'DELETE', path: `/suppressions/${segment(emailOrId)}`, answer: 'id', repeatable: true }, options);
   }
 }
