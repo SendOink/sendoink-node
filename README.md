@@ -101,8 +101,8 @@ await sendoink.emails.cancel(id);
 const { status } = await sendoink.emails.get(id);
 ```
 
-Accepted does not mean delivered. `get()` tells you where the email stands, and needs a key with full access.
-[Webhooks](#webhooks) tell you as it happens.
+Accepted does not mean delivered. `get()` tells you where the email stands, and needs a key with full access, or a test
+key for a test email. [Webhooks](#webhooks) tell you as it happens.
 
 ## Errors
 

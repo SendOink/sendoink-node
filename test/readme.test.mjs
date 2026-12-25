@@ -515,6 +515,9 @@ test('the table of methods has every method of every resource, and no other', ()
   const [, ofEmails, resource] = prose.match(/ A test key can use only (.*?) of `emails`, and `([\w.]+)`\. /);
   const usable = [...quoted(ofEmails).map((method) => `emails.${method}`), ...Object.keys(CALLS).filter((name) => name.replace(/\.\w+$/, '') === resource)];
   assert.deepEqual(usable, WITH_A_TEST_KEY);
+
+  // Which is what the page says where it first shows get().
+  assert.ok(prose.includes('`get()` tells you where the email stands, and needs a key with full access, or a test key for a test email.'));
 });
 
 test('the table of options has every one there is, with the default it has', async (t) => {
