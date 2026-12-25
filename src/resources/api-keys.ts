@@ -40,12 +40,15 @@ export class ApiKeys {
     this.#transport = transport;
   }
 
-  /** Returns one page of the active keys, newest first, never with the keys themselves. */
+  /**
+   * Returns one page of the active live keys, newest first, never with the keys themselves. Test keys are not among them: they
+   * are made and revoked in the dashboard, under Sandbox.
+   */
   async list(page?: PageQuery, options?: RequestOptions): Promise<Page<ApiKey>> {
     return this.#transport.request({ method: 'GET', path: `/api-keys${query(page, PAGE)}`, answer: 'page', repeatable: true }, options);
   }
 
-  /** Gives you every active key, newest first, and requests each page only when you get to it. */
+  /** Gives you every active live key, newest first, and requests each page only when you get to it. */
   listAll(page?: Omit<PageQuery, 'before'>, options?: RequestOptions): AsyncGenerator<ApiKey, void, undefined> {
     return everyItem(page, (query) => this.list(query, options));
   }

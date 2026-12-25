@@ -193,7 +193,10 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     for await (const { id } of sendoink.apiKeys.listAll({ limit: 1 })) pages.push(id);
     assert.ok(pages.length >= 3);
     assert.equal(new Set(pages).size, pages.length);
-    assert.deepEqual(pages, (await sendoink.apiKeys.list({ limit: 100 })).data.map(({ id }) => id));
+    const { data: keys } = await sendoink.apiKeys.list({ limit: 100 });
+    assert.deepEqual(pages, keys.map(({ id }) => id));
+    // The team has a test key too, the one of these tests.
+    assert.ok(keys.every(({ token_start }) => token_start.startsWith('oink_live_')));
 
     assert.deepEqual(await sendoink.apiKeys.revoke(made.id), { id: made.id, revoked: true });
     assert.equal(await code(client.emails.send(email)), 'invalid_api_key');
