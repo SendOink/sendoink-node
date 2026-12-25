@@ -50,7 +50,7 @@ export class SandboxEmails {
     const asked = query(page, ['to', 'subject', 'since', 'limit', 'after']);
 
     for (const [name, text] of new URLSearchParams(asked)) {
-      // The API takes it for none: a test whose address came out empty would read the email of another test, and pass.
+      // The API takes an empty one for none: a test whose address came out empty would read the email of another, and pass.
       if (['to', 'subject', 'since'].includes(name) && text.trim() === '') {
         throw refused(`${name} cannot be empty. Leave it out to list every test email.`);
       }
