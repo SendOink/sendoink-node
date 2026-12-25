@@ -24,9 +24,23 @@ export interface PageQuery {
 export const PAGE = ['limit', 'after', 'before'];
 
 /**
- * Every item of every page, asking for a page only once the one before it was read.
+ * Every item of every page, asking for a page only once the one before it was read. Each is asked for with what the query says
+ * now: the caller may change the object, or a Date in it, while the pages are read.
  */
-export async function* everyItem<Item extends { id: string }, Query extends Omit<PageQuery, 'before'>>(query: Query | undefined, read: (query: Query | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
+export function everyItem<Item extends { id: string }, Query extends Omit<PageQuery, 'before'>>(query: Query | undefined, read: (query: Query | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
+  return pageAfterPage(copyOf(query), read);
+}
+
+function copyOf<Query>(query: Query): Query {
+  // Whatever is no object is for list() to refuse.
+  if (typeof query !== 'object' || query === null || Array.isArray(query)) {
+    return query;
+  }
+
+  return Object.fromEntries(Object.entries(query).map(([name, value]) => [name, value instanceof Date ? new Date(value) : value])) as Query;
+}
+
+async function* pageAfterPage<Item extends { id: string }, Query extends Omit<PageQuery, 'before'>>(query: Query | undefined, read: (query: Query | undefined) => Promise<Page<Item>>): AsyncGenerator<Item, void, undefined> {
   if ((query as PageQuery | undefined)?.before !== undefined) {
     throw refused('before is not a parameter of listAll(), which goes on to the end of the list. Pass after to start further on.');
   }

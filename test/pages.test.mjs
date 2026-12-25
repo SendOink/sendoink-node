@@ -54,6 +54,25 @@ test('what a list is asked for holds for each of its pages, a date too', async (
   );
 });
 
+test('every page is asked for with what listAll() was given, whatever becomes of it since', async (t) => {
+  const api = await fakeApi(t, page(0, 1, true), page(1, 2, false));
+  const filter = { to: 'leo@example.com', since: new Date('2026-12-24T12:00:00Z') };
+  const items = api.client().sandbox.emails.listAll(filter);
+
+  // One object for two lists, before the first of them was read.
+  filter.to = 'ana@example.com';
+
+  for await (const item of items) {
+    assert.ok(item);
+    filter.since.setUTCFullYear(2030);
+  }
+
+  assert.deepEqual(
+    api.requests.map(({ url }) => decodeURIComponent(url)),
+    ['/sandbox/emails?to=leo@example.com&since=2026-12-24T12:00:00.000Z', '/sandbox/emails?to=leo@example.com&since=2026-12-24T12:00:00.000Z&after=id-0'],
+  );
+});
+
 test('an empty list ends at once', async (t) => {
   const api = await fakeApi(t, page(0, 0, false));
 
