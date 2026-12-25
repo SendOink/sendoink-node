@@ -303,11 +303,15 @@ function testOfAnApp() {
     }
   }
   const signUp = async (address) => addresses.push(address);
-  const setTimeout = async (milliseconds, ...others) => {
-    // With a signal, Node.js ends a wait in an error of its own. This clock would not, and the test would pass.
-    assert.deepEqual(others, []);
-    clock.now += milliseconds;
-  };
+  // Moves the clock when it is awaited, and not when it is called: an example that forgets to wait would pass.
+  const setTimeout = (milliseconds, ...others) => ({
+    then(done) {
+      // With a signal, Node.js may end a wait in an error of its own, which this clock knows nothing of.
+      assert.deepEqual(others, []);
+      clock.now += milliseconds;
+      done();
+    },
+  });
 
   return { addresses, clock, given: { signUp, Date: Clock, modules: { ...MODULES, 'node:timers/promises': { setTimeout } } } };
 }
