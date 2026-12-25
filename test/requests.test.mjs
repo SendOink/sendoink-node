@@ -337,7 +337,7 @@ test('what a list is asked for reaches the API as it was written, a + and all', 
   const written = [
     { to: 'leo+news@example.com', subject: 'R&D = 1 + 1? 100% #1 "ok"', since: '2026-12-24T12:00:00+02:00', limit: 5, after: ID },
     { subject: 'Olá, José: 猪 🐷\r\nX-Evil: 1', since: 'yesterday, more or less' },
-    { to: '', subject: '&limit=100&to=ana@example.com' },
+    { subject: '&limit=100&to=ana@example.com' },
     // Not only texts have a + in them: this number is written 1e+21.
     { limit: 1e21, after: 5n, subject: true },
     // In a box, as in a body.
@@ -418,6 +418,34 @@ test('what no list can be asked for is refused by its name: as a text it would b
   }
 
   assert.equal(api.requests.length, 0);
+});
+
+test('a filter that came out empty does not find every test email', async (t) => {
+  const api = await fakeApi(t, { body: { data: [], has_more: false } });
+  const { sandbox, suppressions } = api.client();
+
+  for (const name of ['to', 'subject', 'since']) {
+    for (const nothing of ['', ' ', '\t\r\n', '\u00a0\u3000', new String(' '), { toJSON: () => '' }]) {
+      const filter = { to: 'leo@example.com', [name]: nothing };
+
+      for (const call of [() => sandbox.emails.list(filter), () => sandbox.emails.listAll(filter).next()]) {
+        const error = await rejection(call());
+
+        assert.equal(error.code, 'invalid_request');
+        assert.equal(error.message, `${name} cannot be empty. Leave it out to list every test email.`);
+      }
+    }
+  }
+
+  assert.equal(api.requests.length, 0);
+
+  // Any other parameter, and any other list, is for the API to judge.
+  await sandbox.emails.list({ to: ' leo@example.com ', limit: '', after: '' });
+  await suppressions.list({ origin: '', after: '' });
+  assert.deepEqual(
+    api.requests.map(({ url }) => url),
+    ['/sandbox/emails?to=%20leo%40example.com%20&limit=&after=', '/suppressions?origin=&after='],
+  );
 });
 
 test('bytes become the same base64 with a Buffer and without one', (t) => {

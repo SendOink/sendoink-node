@@ -1,4 +1,5 @@
 import { digits, path, query } from '../encoding.js';
+import { refused } from '../errors.js';
 import { everyItem, type Page, type PageQuery } from '../pages.js';
 import type { RequestOptions, Transport } from '../transport.js';
 import type { Email } from './emails.js';
@@ -43,7 +44,16 @@ export class SandboxEmails {
 
   /** Returns one page of the test emails, newest first. */
   async list(page?: TestEmailQuery, options?: RequestOptions): Promise<Page<TestEmail>> {
-    return this.#transport.request({ method: 'GET', path: `/sandbox/emails${query(page, ['to', 'subject', 'since', 'limit', 'after'])}`, answer: 'page', repeatable: true }, options);
+    const asked = query(page, ['to', 'subject', 'since', 'limit', 'after']);
+
+    for (const [name, text] of new URLSearchParams(asked)) {
+      // The API takes it for none: a test whose address came out empty would read the email of another test, and pass.
+      if (['to', 'subject', 'since'].includes(name) && text.trim() === '') {
+        throw refused(`${name} cannot be empty. Leave it out to list every test email.`);
+      }
+    }
+
+    return this.#transport.request({ method: 'GET', path: `/sandbox/emails${asked}`, answer: 'page', repeatable: true }, options);
   }
 
   /** Gives you every test email, newest first, and requests each page only when you get to it. */
