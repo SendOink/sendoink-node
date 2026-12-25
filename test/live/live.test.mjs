@@ -5,7 +5,8 @@
 //   SENDOINK_LIVE_SENDING_KEY   a key with sending access
 //   SENDOINK_LIVE_TEST_KEY      a test key, of a team whose test emails may all be deleted
 //   SENDOINK_LIVE_FROM          a sender on a verified domain
-//   SENDOINK_LIVE_INBOX         an inbox with two emails or more, from a verified sender, the newest with an attachment
+//   SENDOINK_LIVE_INBOX         an inbox with two emails or more, from a verified sender, the newest with an attachment: each
+//                               run deletes the oldest one
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
