@@ -31,7 +31,10 @@ export interface TestEmailQuery extends Omit<PageQuery, 'before'> {
   to?: string;
   /** Only emails with this text in the subject, in upper or lower case. */
   subject?: string;
-  /** Only emails created at this time or later: a `Date`, or an ISO 8601 time with its time zone. */
+  /**
+   * Only emails created at this time or later: a `Date`, or an ISO 8601 time with its time zone, such as
+   * `2026-12-24T19:00:00Z`. Without a time zone, the API returns `validation_error`.
+   */
   since?: Date | string;
 }
 
@@ -81,7 +84,7 @@ export class SandboxEmails {
     return this.#transport.request({ method: 'DELETE', path: path`/sandbox/emails/${id}`, answer: 'id', repeatable: true }, options);
   }
 
-  /** Deletes every test email for good, and returns how many there were. */
+  /** Deletes every test email of your team for good. `deleted` is how many there were. */
   async clear(options?: RequestOptions): Promise<{ deleted: number }> {
     // Never tried again in the dark: the second try would delete what arrived in between, which nobody saw.
     return this.#transport.request({ method: 'DELETE', path: '/sandbox/emails', answer: 'object', repeatable: false }, options);

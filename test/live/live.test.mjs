@@ -313,8 +313,10 @@ describe('the real API', { skip: missing && 'its settings are not in the environ
     for (const filter of [{ to: `leo+${unique}@example.org` }, { subject: `${unique} R&D` }, { to, since: new Date(made + 1) }]) {
       assert.deepEqual(await found(filter), [], JSON.stringify(filter));
     }
-    for (const [filter, field] of [[{ to: 'nobody' }, 'to'], [{ since: 'last week' }, 'since'], [{ limit: 101 }, 'limit']]) {
-      assert.deepEqual(Object.keys((await rejection(emails.list(filter))).fields), [field]);
+    for (const [filter, field] of [[{ to: 'nobody' }, 'to'], [{ since: 'last week' }, 'since'], [{ since: '2026-12-24T19:00:00' }, 'since'], [{ limit: 101 }, 'limit']]) {
+      const error = await rejection(emails.list(filter));
+
+      assert.deepEqual([error.code, Object.keys(error.fields)], ['validation_error', [field]], JSON.stringify(filter));
     }
 
     const email = await emails.get(id);
